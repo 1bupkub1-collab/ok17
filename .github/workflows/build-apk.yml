@@ -1,0 +1,3499 @@
+name: Build Raspisanie OK17 APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Ensure Android SDK 34 & Licenses
+        run: |
+          if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" > /dev/null 2>&1 || true
+          fi
+
+      - name: Generate Native Android Project (App + 4 Widgets + Notifications)
+        run: |
+          mkdir -p app/src/main/java/ru/ok17/schedule
+          mkdir -p app/src/main/res/layout
+          mkdir -p app/src/main/res/drawable
+          mkdir -p app/src/main/res/mipmap-anydpi-v26
+          mkdir -p app/src/main/res/xml
+          mkdir -p app/src/main/assets
+
+          # --------------------------------------------------------------------
+          # 1. Gradle Configuration
+          # --------------------------------------------------------------------
+          cat << 'EOF_SETTINGS' > settings.gradle.kts
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "RaspisanieOK17"
+          include(":app")
+          EOF_SETTINGS
+
+          cat << 'EOF_ROOT_BUILD' > build.gradle.kts
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF_ROOT_BUILD
+
+          cat << 'EOF_PROPS' > gradle.properties
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          kotlin.code.style=official
+          android.nonTransitiveRClass=true
+          EOF_PROPS
+
+          cat << 'EOF_APP_BUILD' > app/build.gradle.kts
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "ru.ok17.schedule"
+              compileSdk = 34
+
+              defaultConfig {
+                  applicationId = "ru.ok17.schedule"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 2
+                  versionName = "2.0"
+              }
+
+              buildTypes {
+                  release {
+                      isMinifyEnabled = false
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+
+          dependencies {
+              implementation("androidx.core:core-ktx:1.13.1")
+              implementation("com.google.zxing:core:3.5.3")
+          }
+          EOF_APP_BUILD
+
+          # --------------------------------------------------------------------
+          # 2. AndroidManifest.xml (App + 4 Widgets + Alarm/Boot Receiver)
+          # --------------------------------------------------------------------
+          cat << 'EOF_MANIFEST' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.VIBRATE" />
+              <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+              <application
+                  android:allowBackup="true"
+                  android:icon="@mipmap/ic_launcher"
+                  android:label="Расписание ОК 17"
+                  android:roundIcon="@mipmap/ic_launcher"
+                  android:supportsRtl="true"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:configChanges="orientation|screenSize|keyboardHidden"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <receiver
+                      android:name=".ScheduleAlarmReceiver"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="ru.ok17.schedule.ACTION_TICK" />
+                          <action android:name="ru.ok17.schedule.ACTION_REFRESH" />
+                          <action android:name="android.intent.action.BOOT_COMPLETED" />
+                          <action android:name="android.intent.action.TIME_SET" />
+                          <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                      </intent-filter>
+                  </receiver>
+
+                  <receiver
+                      android:name=".Widget2x1Provider"
+                      android:exported="true"
+                      android:label="ОК 17 • Компактный (2×1)">
+                      <intent-filter>
+                          <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.appwidget.provider"
+                          android:resource="@xml/widget_info_2x1" />
+                  </receiver>
+
+                  <receiver
+                      android:name=".Widget4x1Provider"
+                      android:exported="true"
+                      android:label="ОК 17 • Полоска (4×1)">
+                      <intent-filter>
+                          <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.appwidget.provider"
+                          android:resource="@xml/widget_info_4x1" />
+                  </receiver>
+
+                  <receiver
+                      android:name=".Widget2x2Provider"
+                      android:exported="true"
+                      android:label="ОК 17 • Кольцо (2×2)">
+                      <intent-filter>
+                          <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.appwidget.provider"
+                          android:resource="@xml/widget_info_2x2" />
+                  </receiver>
+
+                  <receiver
+                      android:name=".Widget4x2Provider"
+                      android:exported="true"
+                      android:label="ОК 17 • Расписание (4×2)">
+                      <intent-filter>
+                          <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.appwidget.provider"
+                          android:resource="@xml/widget_info_4x2" />
+                  </receiver>
+
+              </application>
+          </manifest>
+          EOF_MANIFEST
+
+          # --------------------------------------------------------------------
+          # 3. Drawables & Launcher Icon
+          # --------------------------------------------------------------------
+          cat << 'EOF_ICON_BG' > app/src/main/res/drawable/ic_launcher_bg.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android">
+              <gradient
+                  android:angle="135"
+                  android:startColor="#1E293B"
+                  android:centerColor="#312E81"
+                  android:endColor="#4F46E5" />
+          </shape>
+          EOF_ICON_BG
+
+          cat << 'EOF_ICON_FG' > app/src/main/res/drawable/ic_launcher_fg.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:fillColor="#00000000"
+                  android:pathData="M54,28 A26,26 0 1,1 53.99,28 Z"
+                  android:strokeWidth="5"
+                  android:strokeColor="#FFFFFF" />
+              <path
+                  android:fillColor="#00000000"
+                  android:pathData="M54,39 L54,54 L65,61"
+                  android:strokeWidth="5"
+                  android:strokeColor="#FFFFFF"
+                  android:strokeLineCap="round"
+                  android:strokeLineJoin="round" />
+          </vector>
+          EOF_ICON_FG
+
+          cat << 'EOF_NOTIF_ICON' > app/src/main/res/drawable/ic_notif_clock.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#00000000"
+                  android:pathData="M12,2 A10,10 0 1,1 11.99,2 Z"
+                  android:strokeWidth="2"
+                  android:strokeColor="#FFFFFF" />
+              <path
+                  android:fillColor="#00000000"
+                  android:pathData="M12,7 L12,12 L16,14"
+                  android:strokeWidth="2"
+                  android:strokeColor="#FFFFFF"
+                  android:strokeLineCap="round"
+                  android:strokeLineJoin="round" />
+          </vector>
+          EOF_NOTIF_ICON
+
+          cat << 'EOF_MIPMAP' > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@drawable/ic_launcher_bg" />
+              <foreground android:drawable="@drawable/ic_launcher_fg" />
+          </adaptive-icon>
+          EOF_MIPMAP
+
+          cat << 'EOF_W_BG_SHAPE' > app/src/main/res/drawable/widget_bg_shape.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android"
+              android:shape="rectangle">
+              <solid android:color="#FFFFFF" />
+              <corners android:radius="22dp" />
+          </shape>
+          EOF_W_BG_SHAPE
+
+          cat << 'EOF_W_BORDER_SHAPE' > app/src/main/res/drawable/widget_border_shape.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android"
+              android:shape="rectangle">
+              <solid android:color="#00000000" />
+              <corners android:radius="22dp" />
+              <stroke
+                  android:width="1dp"
+                  android:color="#26FFFFFF" />
+          </shape>
+          EOF_W_BORDER_SHAPE
+
+          # --------------------------------------------------------------------
+          # 4. Widget Metadata (2x1, 4x1, 2x2, 4x2)
+          # --------------------------------------------------------------------
+          cat << 'EOF_WINFO_2X1' > app/src/main/res/xml/widget_info_2x1.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:initialLayout="@layout/widget_2x1"
+              android:minWidth="110dp"
+              android:minHeight="40dp"
+              android:resizeMode="horizontal|vertical"
+              android:targetCellWidth="2"
+              android:targetCellHeight="1"
+              android:updatePeriodMillis="1800000"
+              android:widgetCategory="home_screen" />
+          EOF_WINFO_2X1
+
+          cat << 'EOF_WINFO_4X1' > app/src/main/res/xml/widget_info_4x1.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:initialLayout="@layout/widget_4x1"
+              android:minWidth="250dp"
+              android:minHeight="40dp"
+              android:resizeMode="horizontal|vertical"
+              android:targetCellWidth="4"
+              android:targetCellHeight="1"
+              android:updatePeriodMillis="1800000"
+              android:widgetCategory="home_screen" />
+          EOF_WINFO_4X1
+
+          cat << 'EOF_WINFO_2X2' > app/src/main/res/xml/widget_info_2x2.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:initialLayout="@layout/widget_2x2"
+              android:minWidth="110dp"
+              android:minHeight="110dp"
+              android:resizeMode="horizontal|vertical"
+              android:targetCellWidth="2"
+              android:targetCellHeight="2"
+              android:updatePeriodMillis="1800000"
+              android:widgetCategory="home_screen" />
+          EOF_WINFO_2X2
+
+          cat << 'EOF_WINFO_4X2' > app/src/main/res/xml/widget_info_4x2.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:initialLayout="@layout/widget_4x2"
+              android:minWidth="250dp"
+              android:minHeight="110dp"
+              android:resizeMode="horizontal|vertical"
+              android:targetCellWidth="4"
+              android:targetCellHeight="2"
+              android:updatePeriodMillis="1800000"
+              android:widgetCategory="home_screen" />
+          EOF_WINFO_4X2
+
+          # --------------------------------------------------------------------
+          # 5. Widget Layouts (2x1, 4x1, 2x2, 4x2)
+          # --------------------------------------------------------------------
+          cat << 'EOF_LAYOUT_2X1' > app/src/main/res/layout/widget_2x1.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:id="@+id/widget_root"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent">
+
+              <ImageView
+                  android:id="@+id/widget_bg"
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  android:scaleType="fitXY"
+                  android:src="@drawable/widget_bg_shape" />
+
+              <ImageView
+                  android:id="@+id/widget_border"
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  android:scaleType="fitXY"
+                  android:src="@drawable/widget_border_shape" />
+
+              <LinearLayout
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  android:gravity="center_vertical"
+                  android:orientation="vertical"
+                  android:paddingStart="14dp"
+                  android:paddingEnd="14dp"
+                  android:paddingTop="8dp"
+                  android:paddingBottom="8dp">
+
+                  <TextView
+                      android:id="@+id/w21_title"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:ellipsize="end"
+                      android:maxLines="1"
+                      android:text="Алгебра"
+                      android:textColor="#94A3B8"
+                      android:textSize="12sp"
+                      android:textStyle="bold" />
+
+                  <TextView
+                      android:id="@+id/w21_timer"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:ellipsize="end"
+                      android:maxLines="1"
+                      android:text="24 мин"
+                      android:textColor="#FFFFFF"
+                      android:textSize="22sp"
+                      android:textStyle="bold" />
+              </LinearLayout>
+          </FrameLayout>
+          EOF_LAYOUT_2X1
+
+          cat << 'EOF_LAYOUT_4X1' > app/src/main/res/layout/widget_4x1.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:id="@+id/widget_root"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent">
+
+              <ImageView
+                  android:id="@+id/widget_bg"
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  android:scaleType="fitXY"
+                  android:src="@drawable/widget_bg_shape" />
+
+              <ImageView
+                  android:id="@+id/widget_border"
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  android:scaleType="fitXY"
+                  android:src="@drawable/widget_border_shape" />
+
+              <LinearLayout
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  android:gravity="center_vertical"
+                  android:orientation="vertical"
+                  android:paddingStart="16dp"
+                  android:paddingEnd="16dp"
+                  android:paddingTop="10dp"
+                  android:paddingBottom="10dp">
+
+                  <LinearLayout
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:gravity="center_vertical"
+                      android:orientation="horizontal">
+
+                      <TextView
+                          android:id="@+id/w41_title"
+                          android:layout_width="0dp"
+                          android:layout_height="wrap_content"
+                          android:layout_weight="1"
+                          android:ellipsize="end"
+                          android:maxLines="1"
+                          android:paddingEnd="8dp"
+                          android:text="Алгебра"
+                          android:textColor="#FFFFFF"
+                          android:textSize="16sp"
+                          android:textStyle="bold" />
+
+                      <TextView
+                          android:id="@+id/w41_timer"
+                          android:layout_width="wrap_content"
+                          android:layout_height="wrap_content"
+                          android:text="24 мин"
+                          android:textColor="#818CF8"
+                          android:textSize="16sp"
+                          android:textStyle="bold" />
+                  </LinearLayout>
+
+                  <ImageView
+                      android:id="@+id/w41_bar"
+                      android:layout_width="match_parent"
+                      android:layout_height="6dp"
+                      android:layout_marginTop="6dp"
+                      android:layout_marginBottom="5dp"
+                      android:scaleType="fitXY" />
+
+                  <TextView
+                      android:id="@+id/w41_next"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:ellipsize="end"
+                      android:maxLines="1"
+                      android:text="География • 10:40"
+                      android:textColor="#94A3B8"
+                      android:textSize="11sp" />
+              </LinearLayout>
+          </FrameLayout>
+          EOF_LAYOUT_4X1
+
+          cat << 'EOF_LAYOUT_2X2' > app/src/main/res/layout/widget_2x2.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:id="@+id/widget_root"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent">
+
+              <ImageView
+                  android:id="@+id/widget_bg"
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  android:scaleType="fitXY"
+                  android:src="@drawable/widget_bg_shape" />
+
+              <ImageView
+                  android:id="@+id/widget_border"
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  android:scaleType="fitXY"
+                  android:src="@drawable/widget_border_shape" />
+
+              <FrameLayout
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  android:padding="12dp">
+
+                  <ImageView
+                      android:id="@+id/w22_ring"
+                      android:layout_width="match_parent"
+                      android:layout_height="match_parent"
+                      android:scaleType="fitCenter" />
+
+                  <LinearLayout
+                      android:layout_width="match_parent"
+                      android:layout_height="match_parent"
+                      android:gravity="center"
+                      android:orientation="vertical"
+                      android:padding="18dp">
+
+                      <TextView
+                          android:id="@+id/w22_timer"
+                          android:layout_width="wrap_content"
+                          android:layout_height="wrap_content"
+                          android:ellipsize="end"
+                          android:gravity="center"
+                          android:maxLines="1"
+                          android:text="24 мин"
+                          android:textColor="#FFFFFF"
+                          android:textSize="19sp"
+                          android:textStyle="bold" />
+
+                      <TextView
+                          android:id="@+id/w22_title"
+                          android:layout_width="match_parent"
+                          android:layout_height="wrap_content"
+                          android:layout_marginTop="2dp"
+                          android:ellipsize="end"
+                          android:gravity="center"
+                          android:maxLines="1"
+                          android:text="Алгебра"
+                          android:textColor="#94A3B8"
+                          android:textSize="11sp"
+                          android:textStyle="bold" />
+                  </LinearLayout>
+              </FrameLayout>
+          </FrameLayout>
+          EOF_LAYOUT_2X2
+
+          cat << 'EOF_LAYOUT_4X2' > app/src/main/res/layout/widget_4x2.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:id="@+id/widget_root"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent">
+
+              <ImageView
+                  android:id="@+id/widget_bg"
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  android:scaleType="fitXY"
+                  android:src="@drawable/widget_bg_shape" />
+
+              <ImageView
+                  android:id="@+id/widget_border"
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  android:scaleType="fitXY"
+                  android:src="@drawable/widget_border_shape" />
+
+              <LinearLayout
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  android:orientation="vertical"
+                  android:padding="14dp">
+
+                  <LinearLayout
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:gravity="center_vertical"
+                      android:orientation="horizontal">
+
+                      <TextView
+                          android:id="@+id/w42_title"
+                          android:layout_width="0dp"
+                          android:layout_height="wrap_content"
+                          android:layout_weight="1"
+                          android:ellipsize="end"
+                          android:maxLines="1"
+                          android:paddingEnd="8dp"
+                          android:text="Алгебра"
+                          android:textColor="#FFFFFF"
+                          android:textSize="19sp"
+                          android:textStyle="bold" />
+
+                      <TextView
+                          android:id="@+id/w42_timer"
+                          android:layout_width="wrap_content"
+                          android:layout_height="wrap_content"
+                          android:text="24 мин"
+                          android:textColor="#818CF8"
+                          android:textSize="22sp"
+                          android:textStyle="bold" />
+                  </LinearLayout>
+
+                  <ImageView
+                      android:id="@+id/w42_bar"
+                      android:layout_width="match_parent"
+                      android:layout_height="5dp"
+                      android:layout_marginTop="7dp"
+                      android:layout_marginBottom="8dp"
+                      android:scaleType="fitXY" />
+
+                  <LinearLayout
+                      android:layout_width="match_parent"
+                      android:layout_height="0dp"
+                      android:layout_weight="1"
+                      android:gravity="center_vertical"
+                      android:orientation="vertical">
+
+                      <TextView
+                          android:id="@+id/w42_row1"
+                          android:layout_width="match_parent"
+                          android:layout_height="wrap_content"
+                          android:ellipsize="end"
+                          android:maxLines="1"
+                          android:text="10:40  География"
+                          android:textColor="#CBD5E1"
+                          android:textSize="12sp" />
+
+                      <TextView
+                          android:id="@+id/w42_row2"
+                          android:layout_width="match_parent"
+                          android:layout_height="wrap_content"
+                          android:layout_marginTop="3dp"
+                          android:ellipsize="end"
+                          android:maxLines="1"
+                          android:text="11:30  Информатика"
+                          android:textColor="#94A3B8"
+                          android:textSize="12sp" />
+
+                      <TextView
+                          android:id="@+id/w42_row3"
+                          android:layout_width="match_parent"
+                          android:layout_height="wrap_content"
+                          android:layout_marginTop="3dp"
+                          android:ellipsize="end"
+                          android:maxLines="1"
+                          android:text="12:20  Биология"
+                          android:textColor="#94A3B8"
+                          android:textSize="12sp" />
+                  </LinearLayout>
+              </LinearLayout>
+          </FrameLayout>
+          EOF_LAYOUT_4X2
+
+          # --------------------------------------------------------------------
+          # 6. Kotlin: ScheduleEngine.kt (Shared Logic for App, Widgets, Notifs)
+          # --------------------------------------------------------------------
+          cat << 'EOF_ENGINE_KT' > app/src/main/java/ru/ok17/schedule/ScheduleEngine.kt
+          package ru.ok17.schedule
+
+          import android.content.Context
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import java.text.SimpleDateFormat
+          import java.util.Calendar
+          import java.util.Locale
+
+          object ScheduleEngine {
+              const val PREFS_NAME = "ok17_prefs_v2"
+              const val KEY_STATE = "app_state_json"
+              const val KEY_LAST_WARN = "last_warn_key"
+              const val KEY_LAST_MORNING = "last_morning_date"
+
+              private val BREAKS = intArrayOf(15, 15, 10, 10, 10, 10, 15)
+
+              data class Bell(val num: Int, val startMin: Int, val endMin: Int) {
+                  val start: String get() = fmtMin(startMin)
+                  val end: String get() = fmtMin(endMin)
+              }
+
+              data class AppState(
+                  val schedule: Map<Int, List<String>>,
+                  val overrideDate: String,
+                  val overrideLessons: List<String>,
+                  val vacationMode: Boolean,
+                  val vacationStart: String,
+                  val shortMode: Boolean,
+                  val shortDuration: Int,
+                  val accentHex: String,
+                  val widgetBgHex: String,
+                  val widgetLightText: Boolean,
+                  val widgetOpacity: Int,
+                  val notifMaster: Boolean,
+                  val notifOngoing: Boolean,
+                  val notifWarnings: Boolean,
+                  val notifMorning: Boolean,
+                  val notifMorningTime: String
+              )
+
+              data class Snapshot(
+                  val mode: String,
+                  val title: String,
+                  val nextTitle: String,
+                  val timerText: String,
+                  val progress: Int,
+                  val remainingMs: Long,
+                  val rangeText: String,
+                  val upcoming: List<Pair<String, String>>,
+                  val todayLessons: List<String>,
+                  val activeLessonIdx: Int,
+                  val activeBreakIdx: Int,
+                  val todayYmd: String
+              )
+
+              val DEFAULT_SCHEDULE: Map<Int, List<String>> = mapOf(
+                  1 to listOf("РОВ", "Химия", "Алгебра", "География", "Информатика", "Биология"),
+                  2 to listOf("Алгебра", "Алгебра", "Английский", "Вероятность и статистика", "Английский", "Физика", "Физика"),
+                  3 to listOf("История", "ОБЗР", "Литература", "Литература", "Обществознание", "Обществознание"),
+                  4 to listOf("Геометрия", "Геометрия", "Русский", "Литература", "Информатика", "Физкультура", "Физкультура"),
+                  5 to listOf("Информатика", "Информатика", "Английский", "История", "Русский", "Алгебра", "Алгебра", "Электив по информатике")
+              )
+
+              fun fmtMin(total: Int): String {
+                  val h = total / 60
+                  val m = total % 60
+                  return String.format(Locale.US, "%02d:%02d", h, m)
+              }
+
+              fun todayYmd(cal: Calendar = Calendar.getInstance()): String {
+                  return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+              }
+
+              fun buildBells(shortMode: Boolean, shortDuration: Int): List<Bell> {
+                  val dur = if (shortMode) shortDuration.coerceIn(20, 40) else 40
+                  val list = mutableListOf<Bell>()
+                  var cur = 8 * 60
+                  for (i in 0 until 8) {
+                      val end = cur + dur
+                      list.add(Bell(i + 1, cur, end))
+                      if (i < BREAKS.size) {
+                          cur = end + BREAKS[i]
+                      }
+                  }
+                  return list
+              }
+
+              fun formatWidgetDuration(remainingMs: Long): String {
+                  val sec = (remainingMs / 1000L).coerceAtLeast(0L)
+                  if (sec >= 86400L) {
+                      val days = (sec / 86400L).coerceAtLeast(1L)
+                      return "$days дн"
+                  }
+                  val totalMin = ((sec + 59L) / 60L).coerceAtLeast(1L)
+                  val h = totalMin / 60L
+                  val m = totalMin % 60L
+                  return when {
+                      h >= 24L -> "1 дн"
+                      h > 0L && m > 0L -> "${h}ч ${m}м"
+                      h > 0L -> "${h}ч 0м"
+                      else -> "${m} мин"
+                  }
+              }
+
+              fun daysSince(ymd: String, nowCal: Calendar): Int {
+                  return try {
+                      if (ymd.isBlank()) return 1
+                      val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+                      val parsed = sdf.parse(ymd) ?: return 1
+                      val startCal = Calendar.getInstance().apply {
+                          time = parsed
+                          set(Calendar.HOUR_OF_DAY, 0)
+                          set(Calendar.MINUTE, 0)
+                          set(Calendar.SECOND, 0)
+                          set(Calendar.MILLISECOND, 0)
+                      }
+                      val curStart = (nowCal.clone() as Calendar).apply {
+                          set(Calendar.HOUR_OF_DAY, 0)
+                          set(Calendar.MINUTE, 0)
+                          set(Calendar.SECOND, 0)
+                          set(Calendar.MILLISECOND, 0)
+                      }
+                      val diff = ((curStart.timeInMillis - startCal.timeInMillis) / 86_400_000L).toInt()
+                      (diff + 1).coerceAtLeast(1)
+                  } catch (_: Exception) {
+                      1
+                  }
+              }
+
+              fun saveRawState(context: Context, json: String) {
+                  context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                      .edit()
+                      .putString(KEY_STATE, json)
+                      .apply()
+              }
+
+              fun getRawState(context: Context): String {
+                  return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                      .getString(KEY_STATE, "") ?: ""
+              }
+
+              fun loadState(context: Context): AppState {
+                  val raw = getRawState(context)
+                  if (raw.isBlank()) return defaultState()
+                  return try {
+                      val obj = JSONObject(raw)
+                      val schedObj = obj.optJSONObject("schedule")
+                      val schedMap = mutableMapOf<Int, List<String>>()
+                      for (d in 1..5) {
+                          val arr = schedObj?.optJSONArray(d.toString())
+                          if (arr != null) {
+                              val l = mutableListOf<String>()
+                              for (i in 0 until arr.length()) {
+                                  val s = arr.optString(i, "").trim()
+                                  if (s.isNotEmpty()) l.add(s)
+                              }
+                              schedMap[d] = l
+                          } else {
+                              schedMap[d] = DEFAULT_SCHEDULE[d] ?: emptyList()
+                          }
+                      }
+                      val ovObj = obj.optJSONObject("override")
+                      val ovDate = ovObj?.optString("date", "") ?: ""
+                      val ovArr: JSONArray? = ovObj?.optJSONArray("lessons")
+                      val ovLessons = mutableListOf<String>()
+                      if (ovArr != null) {
+                          for (i in 0 until ovArr.length()) {
+                              val s = ovArr.optString(i, "").trim()
+                              if (s.isNotEmpty()) ovLessons.add(s)
+                          }
+                      }
+                      val widgetObj = obj.optJSONObject("widget")
+                      val notifObj = obj.optJSONObject("notifications")
+                      AppState(
+                          schedule = schedMap,
+                          overrideDate = ovDate,
+                          overrideLessons = ovLessons,
+                          vacationMode = obj.optBoolean("vacationMode", false),
+                          vacationStart = obj.optString("vacationStart", ""),
+                          shortMode = obj.optBoolean("shortMode", false),
+                          shortDuration = obj.optInt("shortDuration", 30),
+                          accentHex = obj.optString("accent", "#6366F1"),
+                          widgetBgHex = widgetObj?.optString("bg", "#0F172A") ?: "#0F172A",
+                          widgetLightText = widgetObj?.optBoolean("lightText", true) ?: true,
+                          widgetOpacity = widgetObj?.optInt("opacity", 90)?.coerceIn(20, 100) ?: 90,
+                          notifMaster = notifObj?.optBoolean("master", true) ?: true,
+                          notifOngoing = notifObj?.optBoolean("ongoing", true) ?: true,
+                          notifWarnings = notifObj?.optBoolean("warnings", true) ?: true,
+                          notifMorning = notifObj?.optBoolean("morning", true) ?: true,
+                          notifMorningTime = notifObj?.optString("morningTime", "07:15") ?: "07:15"
+                      )
+                  } catch (_: Exception) {
+                      defaultState()
+                  }
+              }
+
+              private fun defaultState() = AppState(
+                  schedule = DEFAULT_SCHEDULE,
+                  overrideDate = "",
+                  overrideLessons = emptyList(),
+                  vacationMode = false,
+                  vacationStart = "",
+                  shortMode = false,
+                  shortDuration = 30,
+                  accentHex = "#6366F1",
+                  widgetBgHex = "#0F172A",
+                  widgetLightText = true,
+                  widgetOpacity = 90,
+                  notifMaster = true,
+                  notifOngoing = true,
+                  notifWarnings = true,
+                  notifMorning = true,
+                  notifMorningTime = "07:15"
+              )
+
+              fun computeSnapshot(state: AppState, nowCal: Calendar = Calendar.getInstance()): Snapshot {
+                  val ymd = todayYmd(nowCal)
+                  val bells = buildBells(state.shortMode, state.shortDuration)
+                  val dow = nowCal.get(Calendar.DAY_OF_WEEK) - 1 // 0=Sun, 1=Mon..6=Sat
+
+                  if (state.vacationMode) {
+                      val dayNum = daysSince(state.vacationStart, nowCal)
+                      return Snapshot(
+                          mode = "VACATION",
+                          title = "Каникулы",
+                          nextTitle = "Режим отдыха активен",
+                          timerText = "$dayNum дн",
+                          progress = 100,
+                          remainingMs = 15 * 60_000L,
+                          rangeText = "День $dayNum",
+                          upcoming = listOf(
+                              Pair("Отдых", "Уведомления на паузе"),
+                              Pair("Таймер", "Звонки отключены"),
+                              Pair("Статус", "День каникул: $dayNum")
+                          ),
+                          todayLessons = emptyList(),
+                          activeLessonIdx = -1,
+                          activeBreakIdx = -1,
+                          todayYmd = ymd
+                      )
+                  }
+
+                  val todayLessons: List<String> = when {
+                      state.overrideDate == ymd && state.overrideLessons.isNotEmpty() -> state.overrideLessons
+                      dow in 1..5 -> state.schedule[dow] ?: emptyList()
+                      else -> emptyList()
+                  }
+
+                  val nowSec = nowCal.get(Calendar.HOUR_OF_DAY) * 3600 +
+                          nowCal.get(Calendar.MINUTE) * 60 +
+                          nowCal.get(Calendar.SECOND)
+
+                  fun buildWeekend(): Snapshot {
+                      val addDays = when (dow) {
+                          5 -> 3
+                          6 -> 2
+                          else -> 1
+                      }
+                      val monCal = (nowCal.clone() as Calendar).apply {
+                          add(Calendar.DAY_OF_YEAR, addDays)
+                          set(Calendar.HOUR_OF_DAY, 8)
+                          set(Calendar.MINUTE, 0)
+                          set(Calendar.SECOND, 0)
+                          set(Calendar.MILLISECOND, 0)
+                      }
+                      val remMs = (monCal.timeInMillis - nowCal.timeInMillis).coerceAtLeast(0L)
+                      val monLessons = state.schedule[1] ?: emptyList()
+                      val up = monLessons.take(3).mapIndexed { idx, s -> Pair(bells[idx].start, s) }
+                      return Snapshot(
+                          mode = "WEEKEND",
+                          title = "Выходные",
+                          nextTitle = "Пн • ${monLessons.firstOrNull() ?: "Уроки"}",
+                          timerText = formatWidgetDuration(remMs),
+                          progress = ((1.0 - remMs / (65.25 * 3600_000.0)) * 100.0).toInt().coerceIn(0, 100),
+                          remainingMs = remMs,
+                          rangeText = "Понедельник 08:00",
+                          upcoming = up,
+                          todayLessons = emptyList(),
+                          activeLessonIdx = -1,
+                          activeBreakIdx = -1,
+                          todayYmd = ymd
+                      )
+                  }
+
+                  if (dow == 0 || dow == 6 || todayLessons.isEmpty()) {
+                      return buildWeekend()
+                  }
+
+                  val count = minOf(todayLessons.size, bells.size)
+                  val firstStartSec = bells[0].startMin * 60
+                  val lastEndSec = bells[count - 1].endMin * 60
+
+                  if (nowSec < firstStartSec) {
+                      val remMs = (firstStartSec - nowSec) * 1000L
+                      val morningBase = 6 * 3600 + 30 * 60
+                      val prog = (((nowSec - morningBase).toFloat() / (firstStartSec - morningBase)) * 100f)
+                          .toInt().coerceIn(0, 100)
+                      val up = (0 until minOf(3, count)).map { idx -> Pair(bells[idx].start, todayLessons[idx]) }
+                      return Snapshot(
+                          mode = "MORNING",
+                          title = todayLessons[0],
+                          nextTitle = if (count > 1) "${todayLessons[1]} • ${bells[1].start}" else "Урок 1",
+                          timerText = formatWidgetDuration(remMs),
+                          progress = prog,
+                          remainingMs = remMs,
+                          rangeText = "${bells[0].start} – ${bells[0].end}",
+                          upcoming = up,
+                          todayLessons = todayLessons.take(count),
+                          activeLessonIdx = -1,
+                          activeBreakIdx = -1,
+                          todayYmd = ymd
+                      )
+                  }
+
+                  if (nowSec >= lastEndSec) {
+                      if (dow == 5) return buildWeekend()
+                      val nextDow = dow + 1
+                      val nextLessons = state.schedule[nextDow] ?: emptyList()
+                      val nextCal = (nowCal.clone() as Calendar).apply {
+                          add(Calendar.DAY_OF_YEAR, 1)
+                          set(Calendar.HOUR_OF_DAY, 8)
+                          set(Calendar.MINUTE, 0)
+                          set(Calendar.SECOND, 0)
+                          set(Calendar.MILLISECOND, 0)
+                      }
+                      val remMs = (nextCal.timeInMillis - nowCal.timeInMillis).coerceAtLeast(0L)
+                      val up = nextLessons.take(3).mapIndexed { idx, s -> Pair(bells[idx].start, s) }
+                      return Snapshot(
+                          mode = "AFTER",
+                          title = "Свободное время",
+                          nextTitle = "Завтра • ${nextLessons.firstOrNull() ?: "Уроки"}",
+                          timerText = formatWidgetDuration(remMs),
+                          progress = 100,
+                          remainingMs = remMs,
+                          rangeText = "Завтра 08:00",
+                          upcoming = up,
+                          todayLessons = todayLessons.take(count),
+                          activeLessonIdx = -1,
+                          activeBreakIdx = -1,
+                          todayYmd = ymd
+                      )
+                  }
+
+                  for (i in 0 until count) {
+                      val b = bells[i]
+                      val sSec = b.startMin * 60
+                      val eSec = b.endMin * 60
+                      if (nowSec in sSec until eSec) {
+                          val remMs = (eSec - nowSec) * 1000L
+                          val prog = (((nowSec - sSec).toFloat() / (eSec - sSec)) * 100f).toInt().coerceIn(0, 100)
+                          val nextName = if (i + 1 < count) "${todayLessons[i + 1]} • ${bells[i + 1].start}" else "Конец уроков"
+                          val up = ((i + 1) until minOf(i + 4, count)).map { idx -> Pair(bells[idx].start, todayLessons[idx]) }
+                          return Snapshot(
+                              mode = "LESSON",
+                              title = todayLessons[i],
+                              nextTitle = nextName,
+                              timerText = formatWidgetDuration(remMs),
+                              progress = prog,
+                              remainingMs = remMs,
+                              rangeText = "${b.start} – ${b.end}",
+                              upcoming = up,
+                              todayLessons = todayLessons.take(count),
+                              activeLessonIdx = i,
+                              activeBreakIdx = -1,
+                              todayYmd = ymd
+                          )
+                      }
+                      if (i + 1 < count) {
+                          val nb = bells[i + 1]
+                          val nsSec = nb.startMin * 60
+                          if (nowSec in eSec until nsSec) {
+                              val remMs = (nsSec - nowSec) * 1000L
+                              val prog = (((nowSec - eSec).toFloat() / (nsSec - eSec)) * 100f).toInt().coerceIn(0, 100)
+                              val up = ((i + 1) until minOf(i + 4, count)).map { idx -> Pair(bells[idx].start, todayLessons[idx]) }
+                              return Snapshot(
+                                  mode = "BREAK",
+                                  title = "Перемена",
+                                  nextTitle = "${todayLessons[i + 1]} • ${nb.start}",
+                                  timerText = formatWidgetDuration(remMs),
+                                  progress = prog,
+                                  remainingMs = remMs,
+                                  rangeText = "${b.end} – ${nb.start}",
+                                  upcoming = up,
+                                  todayLessons = todayLessons.take(count),
+                                  activeLessonIdx = -1,
+                                  activeBreakIdx = i,
+                                  todayYmd = ymd
+                              )
+                          }
+                      }
+                  }
+
+                  return buildWeekend()
+              }
+          }
+          EOF_ENGINE_KT
+
+          # --------------------------------------------------------------------
+          # 7. Kotlin: NotificationHelper.kt (Ongoing, Bell Warnings, Morning)
+          # --------------------------------------------------------------------
+          cat << 'EOF_NOTIF_KT' > app/src/main/java/ru/ok17/schedule/NotificationHelper.kt
+          package ru.ok17.schedule
+
+          import android.Manifest
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.PendingIntent
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.os.Build
+          import androidx.core.app.NotificationCompat
+          import androidx.core.content.ContextCompat
+          import java.util.Calendar
+
+          object NotificationHelper {
+              private const val CH_ONGOING = "ok17_ongoing"
+              private const val CH_WARNINGS = "ok17_warnings"
+              private const val CH_MORNING = "ok17_morning"
+
+              private const val ID_ONGOING = 1001
+              private const val ID_WARNING = 1002
+              private const val ID_MORNING = 1003
+
+              fun hasPermission(context: Context): Boolean {
+                  return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                      ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                              PackageManager.PERMISSION_GRANTED
+                  } else {
+                      true
+                  }
+              }
+
+              private fun ensureChannels(nm: NotificationManager) {
+                  val c1 = NotificationChannel(CH_ONGOING, "Текущий урок", NotificationManager.IMPORTANCE_LOW).apply {
+                      setShowBadge(false)
+                  }
+                  val c2 = NotificationChannel(CH_WARNINGS, "Предупреждения о звонке", NotificationManager.IMPORTANCE_HIGH)
+                  val c3 = NotificationChannel(CH_MORNING, "Утренняя сводка", NotificationManager.IMPORTANCE_DEFAULT)
+                  nm.createNotificationChannel(c1)
+                  nm.createNotificationChannel(c2)
+                  nm.createNotificationChannel(c3)
+              }
+
+              private fun openAppIntent(context: Context): PendingIntent {
+                  val intent = Intent(context, MainActivity::class.java)
+                  return PendingIntent.getActivity(
+                      context,
+                      0,
+                      intent,
+                      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                  )
+              }
+
+              fun syncAll(context: Context) {
+                  val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+                  ensureChannels(nm)
+
+                  val state = ScheduleEngine.loadState(context)
+                  if (!state.notifMaster || state.vacationMode || !hasPermission(context)) {
+                      nm.cancel(ID_ONGOING)
+                      return
+                  }
+
+                  val nowCal = Calendar.getInstance()
+                  val snap = ScheduleEngine.computeSnapshot(state, nowCal)
+                  val prefs = context.getSharedPreferences(ScheduleEngine.PREFS_NAME, Context.MODE_PRIVATE)
+
+                  // 1. Ongoing Status Notification
+                  if (state.notifOngoing && (snap.mode == "LESSON" || snap.mode == "BREAK" || snap.mode == "MORNING")) {
+                      val sub = if (snap.mode == "BREAK") {
+                          "Далее: ${snap.nextTitle}"
+                      } else {
+                          "${snap.rangeText} • ${snap.nextTitle}"
+                      }
+                      val notif = NotificationCompat.Builder(context, CH_ONGOING)
+                          .setSmallIcon(R.drawable.ic_notif_clock)
+                          .setContentTitle("${snap.title} — ${snap.timerText}")
+                          .setContentText(sub)
+                          .setOngoing(true)
+                          .setOnlyAlertOnce(true)
+                          .setSilent(true)
+                          .setProgress(100, snap.progress, false)
+                          .setContentIntent(openAppIntent(context))
+                          .build()
+                      nm.notify(ID_ONGOING, notif)
+                  } else {
+                      nm.cancel(ID_ONGOING)
+                  }
+
+                  // 2. Bell Warnings (5 min before lesson end, 3 min before break end)
+                  if (state.notifWarnings) {
+                      val lastWarn = prefs.getString(ScheduleEngine.KEY_LAST_WARN, "") ?: ""
+                      if (snap.mode == "LESSON" && snap.remainingMs in 1L..(5 * 60_000L)) {
+                          val key = "${snap.todayYmd}-L-${snap.activeLessonIdx}"
+                          if (lastWarn != key) {
+                              val notif = NotificationCompat.Builder(context, CH_WARNINGS)
+                                  .setSmallIcon(R.drawable.ic_notif_clock)
+                                  .setContentTitle("Скоро звонок с урока")
+                                  .setContentText("${snap.title} закончится через ${snap.timerText}")
+                                  .setAutoCancel(true)
+                                  .setContentIntent(openAppIntent(context))
+                                  .build()
+                              nm.notify(ID_WARNING, notif)
+                              prefs.edit().putString(ScheduleEngine.KEY_LAST_WARN, key).apply()
+                          }
+                      } else if (snap.mode == "BREAK" && snap.remainingMs in 1L..(3 * 60_000L)) {
+                          val key = "${snap.todayYmd}-B-${snap.activeBreakIdx}"
+                          if (lastWarn != key) {
+                              val notif = NotificationCompat.Builder(context, CH_WARNINGS)
+                                  .setSmallIcon(R.drawable.ic_notif_clock)
+                                  .setContentTitle("Перемена заканчивается")
+                                  .setContentText("Через ${snap.timerText}: ${snap.nextTitle}")
+                                  .setAutoCancel(true)
+                                  .setContentIntent(openAppIntent(context))
+                                  .build()
+                              nm.notify(ID_WARNING, notif)
+                              prefs.edit().putString(ScheduleEngine.KEY_LAST_WARN, key).apply()
+                          }
+                      }
+                  }
+
+                  // 3. Morning Summary
+                  if (state.notifMorning && snap.todayLessons.isNotEmpty()) {
+                      val lastDate = prefs.getString(ScheduleEngine.KEY_LAST_MORNING, "") ?: ""
+                      if (lastDate != snap.todayYmd) {
+                          val parts = state.notifMorningTime.split(":")
+                          val targetMin = (parts.getOrNull(0)?.toIntOrNull() ?: 7) * 60 +
+                                  (parts.getOrNull(1)?.toIntOrNull() ?: 15)
+                          val nowMin = nowCal.get(Calendar.HOUR_OF_DAY) * 60 + nowCal.get(Calendar.MINUTE)
+                          if (nowMin in targetMin..(targetMin + 90)) {
+                              val lines = snap.todayLessons.mapIndexed { i, s -> "${i + 1}. $s" }.joinToString("\n")
+                              val notif = NotificationCompat.Builder(context, CH_MORNING)
+                                  .setSmallIcon(R.drawable.ic_notif_clock)
+                                  .setContentTitle("Уроки на сегодня (${snap.todayLessons.size})")
+                                  .setContentText(snap.todayLessons.take(3).joinToString(", "))
+                                  .setStyle(NotificationCompat.BigTextStyle().bigText(lines))
+                                  .setAutoCancel(true)
+                                  .setContentIntent(openAppIntent(context))
+                                  .build()
+                              nm.notify(ID_MORNING, notif)
+                              prefs.edit().putString(ScheduleEngine.KEY_LAST_MORNING, snap.todayYmd).apply()
+                          }
+                      }
+                  }
+              }
+          }
+          EOF_NOTIF_KT
+
+          # --------------------------------------------------------------------
+          # 8. Kotlin: WidgetRenderer.kt (4 Formats + Custom Colors/Opacity/Ring)
+          # --------------------------------------------------------------------
+          cat << 'EOF_WRENDER_KT' > app/src/main/java/ru/ok17/schedule/WidgetRenderer.kt
+          package ru.ok17.schedule
+
+          import android.app.PendingIntent
+          import android.appwidget.AppWidgetManager
+          import android.content.ComponentName
+          import android.content.Context
+          import android.content.Intent
+          import android.graphics.Bitmap
+          import android.graphics.Canvas
+          import android.graphics.Color
+          import android.graphics.Paint
+          import android.graphics.RectF
+          import android.widget.RemoteViews
+
+          object WidgetRenderer {
+
+              enum class Size { W2X1, W4X1, W2X2, W4X2 }
+
+              private fun parseColorSafe(hex: String, fallback: Int): Int {
+                  return try {
+                      Color.parseColor(hex)
+                  } catch (_: Exception) {
+                      fallback
+                  }
+              }
+
+              private fun createBarBitmap(progress: Int, accentColor: Int, trackColor: Int): Bitmap {
+                  val w = 280
+                  val h = 14
+                  val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                  val canvas = Canvas(bmp)
+                  val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+                  val r = h / 2f
+
+                  paint.color = trackColor
+                  canvas.drawRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), r, r, paint)
+
+                  val fillW = (w * (progress.coerceIn(0, 100) / 100f)).coerceAtLeast(if (progress > 0) h.toFloat() else 0f)
+                  if (fillW > 0f) {
+                      paint.color = accentColor
+                      canvas.drawRoundRect(RectF(0f, 0f, fillW, h.toFloat()), r, r, paint)
+                  }
+                  return bmp
+              }
+
+              private fun createRingBitmap(progress: Int, accentColor: Int, trackColor: Int): Bitmap {
+                  val size = 220
+                  val stroke = 16f
+                  val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                  val canvas = Canvas(bmp)
+                  val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                      style = Paint.Style.STROKE
+                      strokeWidth = stroke
+                      strokeCap = Paint.Cap.ROUND
+                  }
+                  val pad = stroke / 2f + 4f
+                  val rect = RectF(pad, pad, size - pad, size - pad)
+
+                  paint.color = trackColor
+                  canvas.drawArc(rect, 0f, 360f, false, paint)
+
+                  val sweep = 360f * (progress.coerceIn(0, 100) / 100f)
+                  if (sweep > 0f) {
+                      paint.color = accentColor
+                      canvas.drawArc(rect, -90f, sweep, false, paint)
+                  }
+                  return bmp
+              }
+
+              private fun applyTheme(views: RemoteViews, state: ScheduleEngine.AppState) {
+                  val bgColor = parseColorSafe(state.widgetBgHex, Color.parseColor("#0F172A"))
+                  val opaqueBg = (0xFF shl 24) or (bgColor and 0x00FFFFFF)
+                  val alpha = (state.widgetOpacity * 255 / 100).coerceIn(45, 255)
+                  views.setInt(R.id.widget_bg, "setColorFilter", opaqueBg)
+                  views.setInt(R.id.widget_bg, "setImageAlpha", alpha)
+              }
+
+              private fun bindClick(context: Context, views: RemoteViews) {
+                  val intent = Intent(context, MainActivity::class.java)
+                  val pi = PendingIntent.getActivity(
+                      context,
+                      0,
+                      intent,
+                      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                  )
+                  views.setOnClickPendingIntent(R.id.widget_root, pi)
+              }
+
+              fun updateWidget(context: Context, mgr: AppWidgetManager, widgetId: Int, size: Size) {
+                  val state = ScheduleEngine.loadState(context)
+                  val snap = ScheduleEngine.computeSnapshot(state)
+                  val accent = parseColorSafe(state.accentHex, Color.parseColor("#6366F1"))
+                  val primaryTxt = if (state.widgetLightText) Color.parseColor("#F8FAFC") else Color.parseColor("#0F172A")
+                  val mutedTxt = if (state.widgetLightText) Color.parseColor("#94A3B8") else Color.parseColor("#475569")
+                  val trackColor = if (state.widgetLightText) Color.parseColor("#28FFFFFF") else Color.parseColor("#200F172A")
+
+                  val layoutId = when (size) {
+                      Size.W2X1 -> R.layout.widget_2x1
+                      Size.W4X1 -> R.layout.widget_4x1
+                      Size.W2X2 -> R.layout.widget_2x2
+                      Size.W4X2 -> R.layout.widget_4x2
+                  }
+
+                  val views = RemoteViews(context.packageName, layoutId)
+                  applyTheme(views, state)
+                  bindClick(context, views)
+
+                  when (size) {
+                      Size.W2X1 -> {
+                          views.setTextViewText(R.id.w21_title, snap.title)
+                          views.setTextColor(R.id.w21_title, mutedTxt)
+                          views.setTextViewText(R.id.w21_timer, snap.timerText)
+                          views.setTextColor(R.id.w21_timer, primaryTxt)
+                      }
+
+                      Size.W4X1 -> {
+                          views.setTextViewText(R.id.w41_title, snap.title)
+                          views.setTextColor(R.id.w41_title, primaryTxt)
+                          views.setTextViewText(R.id.w41_timer, snap.timerText)
+                          views.setTextColor(R.id.w41_timer, accent)
+                          views.setImageViewBitmap(R.id.w41_bar, createBarBitmap(snap.progress, accent, trackColor))
+                          views.setTextViewText(R.id.w41_next, snap.nextTitle)
+                          views.setTextColor(R.id.w41_next, mutedTxt)
+                      }
+
+                      Size.W2X2 -> {
+                          views.setImageViewBitmap(R.id.w22_ring, createRingBitmap(snap.progress, accent, trackColor))
+                          views.setTextViewText(R.id.w22_timer, snap.timerText)
+                          views.setTextColor(R.id.w22_timer, primaryTxt)
+                          views.setTextViewText(R.id.w22_title, snap.title)
+                          views.setTextColor(R.id.w22_title, mutedTxt)
+                      }
+
+                      Size.W4X2 -> {
+                          views.setTextViewText(R.id.w42_title, snap.title)
+                          views.setTextColor(R.id.w42_title, primaryTxt)
+                          views.setTextViewText(R.id.w42_timer, snap.timerText)
+                          views.setTextColor(R.id.w42_timer, accent)
+                          views.setImageViewBitmap(R.id.w42_bar, createBarBitmap(snap.progress, accent, trackColor))
+
+                          val rowIds = intArrayOf(R.id.w42_row1, R.id.w42_row2, R.id.w42_row3)
+                          for (i in rowIds.indices) {
+                              val item = snap.upcoming.getOrNull(i)
+                              if (item != null) {
+                                  views.setTextViewText(rowIds[i], "${item.first}   ${item.second}")
+                                  views.setTextColor(rowIds[i], if (i == 0) primaryTxt else mutedTxt)
+                              } else {
+                                  views.setTextViewText(rowIds[i], if (i == 0) "Уроков больше нет" else "")
+                                  views.setTextColor(rowIds[i], mutedTxt)
+                              }
+                          }
+                      }
+                  }
+
+                  mgr.updateAppWidget(widgetId, views)
+              }
+
+              fun updateAllWidgets(context: Context) {
+                  val mgr = AppWidgetManager.getInstance(context)
+                  val pairs = listOf(
+                      Pair(Widget2x1Provider::class.java, Size.W2X1),
+                      Pair(Widget4x1Provider::class.java, Size.W4X1),
+                      Pair(Widget2x2Provider::class.java, Size.W2X2),
+                      Pair(Widget4x2Provider::class.java, Size.W4X2)
+                  )
+                  for ((cls, sz) in pairs) {
+                      val ids = mgr.getAppWidgetIds(ComponentName(context, cls))
+                      for (id in ids) {
+                          updateWidget(context, mgr, id, sz)
+                      }
+                  }
+              }
+          }
+          EOF_WRENDER_KT
+
+          # --------------------------------------------------------------------
+          # 9. Kotlin: WidgetProviders.kt (4 Providers + Alarm Scheduler)
+          # --------------------------------------------------------------------
+          cat << 'EOF_PROVIDERS_KT' > app/src/main/java/ru/ok17/schedule/WidgetProviders.kt
+          package ru.ok17.schedule
+
+          import android.app.AlarmManager
+          import android.app.PendingIntent
+          import android.appwidget.AppWidgetManager
+          import android.appwidget.AppWidgetProvider
+          import android.content.BroadcastReceiver
+          import android.content.Context
+          import android.content.Intent
+
+          abstract class BaseScheduleWidgetProvider(private val size: WidgetRenderer.Size) : AppWidgetProvider() {
+              override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+                  for (id in appWidgetIds) {
+                      WidgetRenderer.updateWidget(context, appWidgetManager, id, size)
+                  }
+                  ScheduleAlarmReceiver.scheduleNext(context)
+              }
+
+              override fun onEnabled(context: Context) {
+                  super.onEnabled(context)
+                  ScheduleAlarmReceiver.scheduleNext(context)
+              }
+          }
+
+          class Widget2x1Provider : BaseScheduleWidgetProvider(WidgetRenderer.Size.W2X1)
+          class Widget4x1Provider : BaseScheduleWidgetProvider(WidgetRenderer.Size.W4X1)
+          class Widget2x2Provider : BaseScheduleWidgetProvider(WidgetRenderer.Size.W2X2)
+          class Widget4x2Provider : BaseScheduleWidgetProvider(WidgetRenderer.Size.W4X2)
+
+          class ScheduleAlarmReceiver : BroadcastReceiver() {
+              companion object {
+                  const val ACTION_TICK = "ru.ok17.schedule.ACTION_TICK"
+                  const val ACTION_REFRESH = "ru.ok17.schedule.ACTION_REFRESH"
+
+                  fun scheduleNext(context: Context) {
+                      try {
+                          val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+                          val state = ScheduleEngine.loadState(context)
+                          val snap = ScheduleEngine.computeSnapshot(state)
+                          val delayMs = when (snap.mode) {
+                              "LESSON", "BREAK", "MORNING" -> 60_000L
+                              else -> 15 * 60_000L
+                          }
+                          val intent = Intent(context, ScheduleAlarmReceiver::class.java).apply {
+                              action = ACTION_TICK
+                          }
+                          val pi = PendingIntent.getBroadcast(
+                              context,
+                              901,
+                              intent,
+                              PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                          )
+                          am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + delayMs, pi)
+                      } catch (_: Exception) {
+                      }
+                  }
+              }
+
+              override fun onReceive(context: Context, intent: Intent) {
+                  WidgetRenderer.updateAllWidgets(context)
+                  NotificationHelper.syncAll(context)
+                  scheduleNext(context)
+              }
+          }
+          EOF_PROVIDERS_KT
+
+          # --------------------------------------------------------------------
+          # 10. Kotlin: MainActivity.kt (Bridge, ZXing QR, Haptics, File Picker)
+          # --------------------------------------------------------------------
+          cat << 'EOF_MAIN_KT' > app/src/main/java/ru/ok17/schedule/MainActivity.kt
+          package ru.ok17.schedule
+
+          import android.Manifest
+          import android.annotation.SuppressLint
+          import android.app.Activity
+          import android.appwidget.AppWidgetManager
+          import android.content.ComponentName
+          import android.content.Context
+          import android.content.Intent
+          import android.graphics.Bitmap
+          import android.graphics.Color
+          import android.net.Uri
+          import android.os.Build
+          import android.os.Bundle
+          import android.os.VibrationEffect
+          import android.os.Vibrator
+          import android.os.VibratorManager
+          import android.util.Base64
+          import android.view.View
+          import android.view.WindowInsetsController
+          import android.webkit.JavascriptInterface
+          import android.webkit.ValueCallback
+          import android.webkit.WebChromeClient
+          import android.webkit.WebSettings
+          import android.webkit.WebView
+          import android.webkit.WebViewClient
+          import com.google.zxing.BarcodeFormat
+          import com.google.zxing.EncodeHintType
+          import com.google.zxing.qrcode.QRCodeWriter
+          import java.io.ByteArrayOutputStream
+
+          class MainActivity : Activity() {
+
+              private lateinit var webView: WebView
+              private var fileCallback: ValueCallback<Array<Uri>>? = null
+
+              inner class AndroidBridge {
+                  @JavascriptInterface
+                  fun getSavedState(): String {
+                      return ScheduleEngine.getRawState(this@MainActivity)
+                  }
+
+                  @JavascriptInterface
+                  fun saveState(json: String) {
+                      try {
+                          ScheduleEngine.saveRawState(this@MainActivity, json)
+                          WidgetRenderer.updateAllWidgets(this@MainActivity)
+                          NotificationHelper.syncAll(this@MainActivity)
+                          ScheduleAlarmReceiver.scheduleNext(this@MainActivity)
+                      } catch (_: Exception) {
+                      }
+                  }
+
+                  @JavascriptInterface
+                  fun requestPinWidget(sizeKey: String): Boolean {
+                      return try {
+                          val mgr = AppWidgetManager.getInstance(this@MainActivity)
+                          val cls = when (sizeKey) {
+                              "2x1" -> Widget2x1Provider::class.java
+                              "4x1" -> Widget4x1Provider::class.java
+                              "2x2" -> Widget2x2Provider::class.java
+                              else -> Widget4x2Provider::class.java
+                          }
+                          val provider = ComponentName(this@MainActivity, cls)
+                          if (mgr.isRequestPinAppWidgetSupported) {
+                              mgr.requestPinAppWidget(provider, null, null)
+                              true
+                          } else {
+                              false
+                          }
+                      } catch (_: Exception) {
+                          false
+                      }
+                  }
+
+                  @JavascriptInterface
+                  fun generateQrBase64(content: String): String {
+                      return try {
+                          val hints = mapOf(
+                              EncodeHintType.CHARACTER_SET to "UTF-8",
+                              EncodeHintType.MARGIN to 1
+                          )
+                          val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, 360, 360, hints)
+                          val w = matrix.width
+                          val h = matrix.height
+                          val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                          for (x in 0 until w) {
+                              for (y in 0 until h) {
+                                  bmp.setPixel(x, y, if (matrix.get(x, y)) Color.BLACK else Color.WHITE)
+                              }
+                          }
+                          val out = ByteArrayOutputStream()
+                          bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                          "data:image/png;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                      } catch (_: Exception) {
+                          ""
+                      }
+                  }
+
+                  @JavascriptInterface
+                  fun shareText(text: String) {
+                      runOnUiThread {
+                          try {
+                              val intent = Intent(Intent.ACTION_SEND).apply {
+                                  type = "text/plain"
+                                  putExtra(Intent.EXTRA_SUBJECT, "Расписание ОК 17")
+                                  putExtra(Intent.EXTRA_TEXT, text)
+                              }
+                              startActivity(Intent.createChooser(intent, "Поделиться расписанием"))
+                          } catch (_: Exception) {
+                          }
+                      }
+                  }
+
+                  @JavascriptInterface
+                  fun haptic(strength: Int) {
+                      try {
+                          val ms = if (strength >= 2) 24L else 12L
+                          val amp = if (strength >= 2) 150 else 80
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                              val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                              vm?.defaultVibrator?.vibrate(VibrationEffect.createOneShot(ms, amp))
+                          } else {
+                              @Suppress("DEPRECATION")
+                              val v = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                              v?.vibrate(VibrationEffect.createOneShot(ms, amp))
+                          }
+                      } catch (_: Exception) {
+                      }
+                  }
+
+                  @JavascriptInterface
+                  fun hasNotificationPermission(): Boolean {
+                      return NotificationHelper.hasPermission(this@MainActivity)
+                  }
+
+                  @JavascriptInterface
+                  fun requestNotificationPermission() {
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                          runOnUiThread {
+                              requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 101)
+                          }
+                      }
+                  }
+
+                  @JavascriptInterface
+                  fun setSystemTheme(isLight: Boolean, statusHex: String, navHex: String) {
+                      runOnUiThread {
+                          try {
+                              window.statusBarColor = Color.parseColor(statusHex)
+                              window.navigationBarColor = Color.parseColor(navHex)
+                              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                  val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                                          WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                                  window.insetsController?.setSystemBarsAppearance(if (isLight) mask else 0, mask)
+                              } else {
+                                  @Suppress("DEPRECATION")
+                                  window.decorView.systemUiVisibility = if (isLight) {
+                                      View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+                                  } else {
+                                      0
+                                  }
+                              }
+                          } catch (_: Exception) {
+                          }
+                      }
+                  }
+              }
+
+              @SuppressLint("SetJavaScriptEnabled")
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+
+                  window.statusBarColor = Color.parseColor("#090C14")
+                  window.navigationBarColor = Color.parseColor("#090C14")
+
+                  webView = WebView(this).apply {
+                      setBackgroundColor(Color.parseColor("#090C14"))
+                      webViewClient = WebViewClient()
+                      webChromeClient = object : WebChromeClient() {
+                          override fun onShowFileChooser(
+                              webView: WebView?,
+                              filePathCallback: ValueCallback<Array<Uri>>?,
+                              fileChooserParams: FileChooserParams?
+                          ): Boolean {
+                              fileCallback?.onReceiveValue(null)
+                              fileCallback = filePathCallback
+                              return try {
+                                  val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                                      addCategory(Intent.CATEGORY_OPENABLE)
+                                      type = "*/*"
+                                  }
+                                  startActivityForResult(Intent.createChooser(intent, "Выбрать файл расписания"), 202)
+                                  true
+                              } catch (_: Exception) {
+                                  fileCallback = null
+                                  false
+                              }
+                          }
+                      }
+                      settings.javaScriptEnabled = true
+                      settings.domStorageEnabled = true
+                      settings.cacheMode = WebSettings.LOAD_NO_CACHE
+                      addJavascriptInterface(AndroidBridge(), "AndroidBridge")
+                      loadUrl("file:///android_asset/index.html")
+                  }
+
+                  setContentView(webView)
+                  WidgetRenderer.updateAllWidgets(this)
+                  NotificationHelper.syncAll(this)
+                  ScheduleAlarmReceiver.scheduleNext(this)
+              }
+
+              override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+                  super.onActivityResult(requestCode, resultCode, data)
+                  if (requestCode == 202) {
+                      val res = if (resultCode == RESULT_OK && data?.data != null) arrayOf(data.data!!) else null
+                      fileCallback?.onReceiveValue(res)
+                      fileCallback = null
+                  }
+              }
+
+              override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+                  super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+                  if (requestCode == 101) {
+                      NotificationHelper.syncAll(this)
+                  }
+              }
+
+              override fun onResume() {
+                  super.onResume()
+                  WidgetRenderer.updateAllWidgets(this)
+                  NotificationHelper.syncAll(this)
+                  ScheduleAlarmReceiver.scheduleNext(this)
+              }
+
+              @Deprecated("Deprecated in Java")
+              override fun onBackPressed() {
+                  webView.evaluateJavascript("(function(){return window.handleAndroidBack ? window.handleAndroidBack() : false;})()") { res ->
+                      if (res != "true") {
+                          if (webView.canGoBack()) {
+                              webView.goBack()
+                          } else {
+                              finish()
+                          }
+                      }
+                  }
+              }
+          }
+          EOF_MAIN_KT
+
+          # --------------------------------------------------------------------
+          # 11. Offline 2027 UI (index.html — Pure Vector Icons, Zero Emojis)
+          # --------------------------------------------------------------------
+          cat << 'EOF_INDEX_HTML' > app/src/main/assets/index.html
+          <!DOCTYPE html>
+          <html lang="ru" data-theme="dark" data-texture="mesh" data-glass="on">
+          <head>
+            <meta charset="UTF-8" />
+            <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+            <title>Расписание ОК 17</title>
+            <style>
+              :root {
+                --bg: #090C14;
+                --bg-2: #0F1422;
+                --surface: rgba(20, 26, 42, 0.72);
+                --surface-solid: #141A2A;
+                --surface-soft: rgba(255, 255, 255, 0.045);
+                --surface-hover: rgba(255, 255, 255, 0.08);
+                --border: rgba(255, 255, 255, 0.09);
+                --text: #F8FAFC;
+                --text-sec: #94A3B8;
+                --text-dim: #64748B;
+                --accent: #6366F1;
+                --accent-rgb: 99, 102, 241;
+                --ok: #10B981;
+                --warn: #F59E0B;
+                --danger: #F43F5E;
+                --radius-lg: 26px;
+                --radius-md: 18px;
+                --radius-sm: 13px;
+                --blur: blur(22px);
+              }
+              html[data-theme="light"] {
+                --bg: #F3F5FA;
+                --bg-2: #E8ECF5;
+                --surface: rgba(255, 255, 255, 0.78);
+                --surface-solid: #FFFFFF;
+                --surface-soft: rgba(15, 23, 42, 0.04);
+                --surface-hover: rgba(15, 23, 42, 0.075);
+                --border: rgba(15, 23, 42, 0.09);
+                --text: #0F172A;
+                --text-sec: #475569;
+                --text-dim: #94A3B8;
+              }
+              html[data-glass="off"] {
+                --surface: var(--surface-solid);
+                --blur: none;
+              }
+
+              * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+              body {
+                margin: 0;
+                min-height: 100vh;
+                font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+                background: var(--bg);
+                color: var(--text);
+                padding-bottom: 112px;
+                user-select: none;
+                overflow-x: hidden;
+                transition: background 0.3s ease, color 0.3s ease;
+              }
+              .tabular { font-variant-numeric: tabular-nums; }
+
+              /* Background Texture Layers */
+              .bg-fx {
+                position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden;
+              }
+              .bg-mesh {
+                position: absolute; inset: -25%; opacity: 0; transition: opacity 0.4s ease;
+                background:
+                  radial-gradient(45% 38% at 15% 12%, rgba(var(--accent-rgb), 0.24), transparent 70%),
+                  radial-gradient(42% 36% at 88% 22%, rgba(56, 189, 248, 0.14), transparent 72%),
+                  radial-gradient(48% 42% at 50% 92%, rgba(var(--accent-rgb), 0.14), transparent 70%);
+                filter: blur(28px);
+              }
+              .bg-dots {
+                position: absolute; inset: 0; opacity: 0; transition: opacity 0.4s ease;
+                background-image: radial-gradient(rgba(148, 163, 184, 0.22) 1px, transparent 1px);
+                background-size: 20px 20px;
+              }
+              .bg-noise {
+                position: absolute; inset: 0; opacity: 0; transition: opacity 0.4s ease;
+                background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.18'/%3E%3C/svg%3E");
+              }
+              html[data-texture="mesh"] .bg-mesh { opacity: 1; }
+              html[data-texture="dots"] .bg-dots { opacity: 1; }
+              html[data-texture="noise"] .bg-noise { opacity: 0.7; }
+              html[data-texture="noise"] .bg-mesh { opacity: 0.35; }
+
+              /* Interactive Press Micro-Animation */
+              .pressable { transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), background 0.2s ease, border-color 0.2s ease; }
+              .pressable:active { transform: scale(0.97); }
+
+              /* Header */
+              header {
+                position: sticky; top: 0; z-index: 25;
+                padding: 14px 16px 12px;
+                display: flex; align-items: center; justify-content: space-between; gap: 10px;
+                background: color-mix(in srgb, var(--bg) 78%, transparent);
+                backdrop-filter: blur(18px);
+                -webkit-backdrop-filter: blur(18px);
+              }
+              .brand { display: flex; align-items: center; gap: 11px; min-width: 0; }
+              .brand-mark {
+                width: 38px; height: 38px; border-radius: 13px; flex-shrink: 0;
+                background: rgba(var(--accent-rgb), 0.15);
+                border: 1px solid rgba(var(--accent-rgb), 0.32);
+                color: var(--accent);
+                display: flex; align-items: center; justify-content: center;
+              }
+              .brand h1 { margin: 0; font-size: 17px; font-weight: 800; letter-spacing: -0.02em; }
+              .brand p { margin: 1px 0 0; font-size: 12px; color: var(--text-sec); font-weight: 500; }
+              .hdr-actions { display: flex; align-items: center; gap: 8px; }
+              .chip-btn {
+                border: 1px solid var(--border); background: var(--surface); color: var(--text-sec);
+                backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+                border-radius: 999px; padding: 8px 12px; font-size: 12px; font-weight: 700;
+                display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+              }
+              .chip-btn.active {
+                background: rgba(var(--accent-rgb), 0.18);
+                border-color: rgba(var(--accent-rgb), 0.45);
+                color: var(--accent);
+              }
+              .icon-circle {
+                width: 38px; height: 38px; border-radius: 50%;
+                border: 1px solid var(--border); background: var(--surface); color: var(--text);
+                backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+                display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+              }
+
+              /* Main Container & Tab Transitions */
+              main { padding: 8px 16px 16px; max-width: 540px; margin: 0 auto; }
+              .tab-view { animation: tabIn 0.28s cubic-bezier(0.22, 1, 0.36, 1); }
+              @keyframes tabIn {
+                from { opacity: 0; transform: translateY(8px); }
+                to { opacity: 1; transform: translateY(0); }
+              }
+              .hidden { display: none !important; }
+
+              /* Surfaces */
+              .glass-card {
+                background: var(--surface);
+                backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+                border: 1px solid var(--border);
+                border-radius: var(--radius-lg);
+                padding: 20px;
+                margin-bottom: 14px;
+              }
+
+              /* Hero Timer (No Nested Frames!) */
+              .hero-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+              .status-pill {
+                display: inline-flex; align-items: center; gap: 7px;
+                padding: 6px 12px; border-radius: 999px;
+                font-size: 12px; font-weight: 700; letter-spacing: 0.01em;
+                background: rgba(var(--accent-rgb), 0.15); color: var(--accent);
+              }
+              .status-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+              .hero-range { font-size: 13px; color: var(--text-sec); font-weight: 500; }
+              .hero-subject {
+                margin: 14px 0 4px;
+                font-size: 30px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.12;
+              }
+              .hero-sub { margin: 0; font-size: 14px; color: var(--text-sec); font-weight: 400; }
+
+              .hero-timer-wrap {
+                margin: 22px 0 14px;
+                display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+              }
+              .hero-timer {
+                font-size: 56px; font-weight: 800; letter-spacing: -0.04em; line-height: 1;
+                display: inline-flex; align-items: center; color: var(--text);
+              }
+              .digit-slot {
+                display: inline-flex; justify-content: center; overflow: hidden;
+                height: 1.06em; line-height: 1.06em;
+              }
+              .digit-slot.num { width: 0.62em; }
+              .digit-slot.sep { width: 0.34em; opacity: 0.6; }
+              .digit-char { display: inline-block; will-change: transform, opacity; }
+              .digit-roll { animation: digitFlip 0.26s cubic-bezier(0.22, 1, 0.36, 1); }
+              @keyframes digitFlip {
+                0% { transform: translateY(-68%); opacity: 0; }
+                100% { transform: translateY(0); opacity: 1; }
+              }
+              .hero-dur-tag {
+                font-size: 13px; font-weight: 600; color: var(--text-sec);
+                text-align: right;
+              }
+
+              /* Weekend/Vacation 4-column counter */
+              .wk-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 18px 0 14px; }
+              .wk-cell {
+                background: var(--surface-soft); border-radius: 16px; padding: 12px 4px; text-align: center;
+              }
+              .wk-val { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; }
+              .wk-lbl { font-size: 11px; color: var(--text-sec); margin-top: 2px; font-weight: 500; }
+
+              /* Progress Bar */
+              .prog-track {
+                height: 7px; border-radius: 999px;
+                background: var(--surface-soft); overflow: hidden;
+              }
+              .prog-fill {
+                height: 100%; border-radius: 999px; background: var(--accent);
+                transition: width 0.65s cubic-bezier(0.22, 1, 0.36, 1), background 0.3s ease;
+              }
+              .hero-footer {
+                margin-top: 16px; padding-top: 14px;
+                border-top: 1px solid var(--border);
+                display: flex; align-items: center; justify-content: space-between; gap: 10px;
+              }
+              .hero-next-kicker { font-size: 12px; color: var(--text-sec); font-weight: 500; }
+              .hero-next-title { font-size: 15px; font-weight: 700; margin-top: 2px; }
+              .hero-next-time {
+                font-size: 13px; font-weight: 700; color: var(--accent);
+                background: rgba(var(--accent-rgb), 0.12);
+                padding: 6px 11px; border-radius: 11px; flex-shrink: 0;
+              }
+
+              /* Section Header Row */
+              .sec-row {
+                display: flex; align-items: center; justify-content: space-between;
+                margin: 18px 4px 10px; gap: 10px;
+              }
+              .sec-title { margin: 0; font-size: 15px; font-weight: 700; color: var(--text); }
+              .sec-sub { font-size: 12px; color: var(--text-sec); font-weight: 400; margin-top: 2px; }
+              .text-btn {
+                border: none; background: var(--surface-soft); color: var(--text);
+                border-radius: 11px; padding: 7px 11px; font-size: 12px; font-weight: 700;
+                display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
+              }
+
+              /* Lesson Cards (Past=Dim, Active=Glow Border, Future=Clean Surface) */
+              .lesson-card {
+                background: var(--surface-soft);
+                border: 1px solid transparent;
+                border-radius: var(--radius-md);
+                padding: 14px 15px;
+                margin-bottom: 8px;
+                display: flex; align-items: center; justify-content: space-between; gap: 12px;
+                transition: opacity 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease, transform 0.16s ease;
+              }
+              .lesson-card.past { opacity: 0.4; }
+              .lesson-card.active {
+                background: rgba(var(--accent-rgb), 0.12);
+                border-color: rgba(var(--accent-rgb), 0.72);
+                box-shadow: 0 0 24px -6px rgba(var(--accent-rgb), 0.48);
+              }
+              .lesson-left { display: flex; align-items: center; gap: 13px; min-width: 0; }
+              .lesson-num {
+                width: 34px; height: 34px; border-radius: 11px; flex-shrink: 0;
+                background: var(--surface-soft); color: var(--text-sec);
+                display: flex; align-items: center; justify-content: center;
+                font-size: 14px; font-weight: 800;
+              }
+              .lesson-card.active .lesson-num {
+                background: var(--accent); color: #FFFFFF;
+              }
+              .lesson-name {
+                font-size: 16px; font-weight: 700; letter-spacing: -0.01em;
+                white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+              }
+              .lesson-time { font-size: 13px; color: var(--text-sec); font-weight: 400; margin-top: 2px; }
+              .lesson-tag { font-size: 12px; font-weight: 700; color: var(--text-sec); flex-shrink: 0; }
+              .lesson-card.active .lesson-tag { color: var(--accent); }
+
+              .break-sep {
+                display: flex; align-items: center; justify-content: center; gap: 6px;
+                font-size: 12px; color: var(--text-dim); font-weight: 500;
+                margin: 0 0 8px; padding: 2px 0;
+              }
+              .break-sep.active { color: var(--ok); font-weight: 700; }
+
+              /* Term Countdown Footer Strip */
+              .term-bar {
+                margin-top: 16px; padding: 13px 16px;
+                border-radius: var(--radius-md);
+                background: var(--surface-soft);
+                display: flex; align-items: center; justify-content: space-between; gap: 10px;
+                font-size: 13px; color: var(--text-sec);
+              }
+              .term-bar strong { color: var(--text); font-weight: 700; }
+
+              /* Week Tabs */
+              .seg-bar {
+                display: flex; gap: 6px; padding: 5px;
+                background: var(--surface-soft); border-radius: 16px; margin-bottom: 14px;
+              }
+              .seg-btn {
+                flex: 1; border: none; background: transparent; color: var(--text-sec);
+                border-radius: 12px; padding: 10px 6px; font-size: 13px; font-weight: 700; cursor: pointer;
+              }
+              .seg-btn.active {
+                background: var(--accent); color: #FFFFFF;
+                box-shadow: 0 4px 14px -4px rgba(var(--accent-rgb), 0.55);
+              }
+
+              /* Bells Header (Calm & Refined) */
+              .bells-head {
+                background: var(--surface);
+                backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+                border: 1px solid var(--border);
+                border-radius: var(--radius-lg);
+                padding: 18px 20px; margin-bottom: 14px;
+                display: flex; align-items: center; justify-content: space-between; gap: 12px;
+              }
+              .bells-head h2 { margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -0.02em; }
+              .bells-head p { margin: 3px 0 0; font-size: 13px; color: var(--text-sec); }
+
+              /* Widget Studio Preview */
+              .wallpaper-stage {
+                border-radius: 24px; padding: 22px 16px; margin-bottom: 14px;
+                background:
+                  radial-gradient(circle at 20% 20%, rgba(var(--accent-rgb), 0.45), transparent 55%),
+                  radial-gradient(circle at 85% 80%, rgba(14, 165, 233, 0.35), transparent 55%),
+                  linear-gradient(135deg, #0D1324, #171E36);
+                display: flex; align-items: center; justify-content: center;
+                min-height: 196px; position: relative; overflow: hidden;
+              }
+              .w-preview {
+                border-radius: 22px; border: 1px solid rgba(255,255,255,0.16);
+                box-shadow: 0 18px 40px -12px rgba(0,0,0,0.55);
+                transition: all 0.25s ease;
+              }
+              .w-preview.s2x1 { width: 176px; height: 84px; padding: 12px 14px; display: flex; flex-direction: column; justify-content: center; }
+              .w-preview.s4x1 { width: 100%; max-width: 312px; height: 88px; padding: 12px 16px; display: flex; flex-direction: column; justify-content: center; }
+              .w-preview.s2x2 { width: 164px; height: 164px; padding: 14px; display: flex; align-items: center; justify-content: center; position: relative; }
+              .w-preview.s4x2 { width: 100%; max-width: 312px; min-height: 164px; padding: 14px 16px; display: flex; flex-direction: column; justify-content: space-between; }
+
+              .swatch-row { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 14px; }
+              .swatch {
+                width: 34px; height: 34px; border-radius: 50%; cursor: pointer;
+                border: 2px solid transparent; transition: transform 0.15s ease;
+                box-shadow: inset 0 0 0 1px rgba(255,255,255,0.18);
+              }
+              .swatch.active { border-color: var(--text); transform: scale(1.1); }
+              input[type="range"] { width: 100%; accent-color: var(--accent); margin: 6px 0 4px; }
+
+              /* Buttons */
+              .btn-accent {
+                width: 100%; border: none; border-radius: 16px; padding: 14px 16px;
+                background: var(--accent); color: #FFFFFF;
+                font-size: 14px; font-weight: 700;
+                display: inline-flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer;
+                box-shadow: 0 10px 24px -8px rgba(var(--accent-rgb), 0.6);
+              }
+              .btn-soft {
+                border: 1px solid var(--border); border-radius: 14px; padding: 11px 14px;
+                background: var(--surface-soft); color: var(--text);
+                font-size: 13px; font-weight: 700;
+                display: inline-flex; align-items: center; justify-content: center; gap: 7px; cursor: pointer;
+              }
+
+              /* Floating Dock Navigation */
+              .dock-wrap {
+                position: fixed; left: 16px; right: 16px; bottom: 16px; z-index: 35;
+                max-width: 508px; margin: 0 auto;
+              }
+              nav.dock {
+                background: color-mix(in srgb, var(--surface-solid) 80%, transparent);
+                backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
+                border: 1px solid var(--border);
+                border-radius: 26px;
+                padding: 7px;
+                display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+                box-shadow: 0 16px 38px -12px rgba(0, 0, 0, 0.45);
+              }
+              .dock-item {
+                border: none; background: transparent; color: var(--text-sec);
+                border-radius: 20px; padding: 9px 4px; font-size: 11px; font-weight: 700;
+                display: flex; flex-direction: column; align-items: center; gap: 4px; cursor: pointer;
+                transition: background 0.2s ease, color 0.2s ease, transform 0.15s ease;
+              }
+              .dock-item.active {
+                background: rgba(var(--accent-rgb), 0.16);
+                color: var(--accent);
+              }
+
+              /* Bottom Snackbar / Toast */
+              .snackbar {
+                position: fixed; left: 20px; right: 20px; bottom: 96px; z-index: 70;
+                max-width: 480px; margin: 0 auto;
+                background: var(--surface-solid); color: var(--text);
+                border: 1px solid rgba(var(--accent-rgb), 0.38);
+                border-radius: 16px; padding: 12px 16px;
+                font-size: 13px; font-weight: 600;
+                display: flex; align-items: center; gap: 10px;
+                box-shadow: 0 14px 32px -10px rgba(0, 0, 0, 0.5);
+                animation: snackIn 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+              }
+              @keyframes snackIn {
+                from { opacity: 0; transform: translateY(12px); }
+                to { opacity: 1; transform: translateY(0); }
+              }
+              .snack-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
+
+              /* Settings Fullscreen Overlay & Bottom Sheets */
+              .sheet-backdrop {
+                position: fixed; inset: 0; z-index: 60;
+                background: rgba(5, 8, 15, 0.68);
+                backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+                display: flex; align-items: flex-end; justify-content: center;
+              }
+              .sheet {
+                width: 100%; max-width: 540px; max-height: 88vh; overflow-y: auto;
+                background: var(--surface-solid);
+                border-top: 1px solid var(--border);
+                border-radius: 28px 28px 0 0; padding: 20px 18px 28px;
+                animation: sheetUp 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+              }
+              @keyframes sheetUp {
+                from { transform: translateY(32px); opacity: 0; }
+                to { transform: translateY(0); opacity: 1; }
+              }
+              .settings-page {
+                position: fixed; inset: 0; z-index: 50; overflow-y: auto;
+                background: var(--bg); padding-bottom: 40px;
+                animation: tabIn 0.24s ease;
+              }
+              .settings-inner { max-width: 540px; margin: 0 auto; padding: 10px 16px; }
+              .set-group {
+                background: var(--surface); backdrop-filter: var(--blur);
+                border: 1px solid var(--border); border-radius: 22px;
+                padding: 6px 16px; margin-bottom: 14px;
+              }
+              .set-group-title {
+                font-size: 12px; font-weight: 700; color: var(--text-sec);
+                text-transform: uppercase; letter-spacing: 0.06em;
+                margin: 16px 6px 8px;
+              }
+              .set-row {
+                display: flex; align-items: center; justify-content: space-between; gap: 12px;
+                padding: 13px 0; border-bottom: 1px solid var(--border);
+              }
+              .set-row:last-child { border-bottom: none; }
+              .set-label { font-size: 15px; font-weight: 600; }
+              .set-desc { font-size: 12px; color: var(--text-sec); margin-top: 2px; }
+
+              /* iOS-style Switch */
+              .switch {
+                position: relative; width: 48px; height: 28px; flex-shrink: 0;
+              }
+              .switch input { opacity: 0; width: 0; height: 0; }
+              .slider {
+                position: absolute; inset: 0; border-radius: 999px; cursor: pointer;
+                background: var(--surface-hover); border: 1px solid var(--border);
+                transition: 0.22s ease;
+              }
+              .slider::before {
+                content: ""; position: absolute; left: 3px; top: 3px;
+                width: 20px; height: 20px; border-radius: 50%; background: #FFFFFF;
+                transition: 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+                box-shadow: 0 2px 6px rgba(0,0,0,0.25);
+              }
+              .switch input:checked + .slider { background: var(--accent); border-color: var(--accent); }
+              .switch input:checked + .slider::before { transform: translateX(20px); }
+
+              .field {
+                width: 100%; background: var(--surface-soft); border: 1px solid var(--border);
+                border-radius: 13px; padding: 11px 13px; color: var(--text); font-size: 15px;
+                outline: none; font-family: inherit;
+              }
+              .field:focus { border-color: var(--accent); }
+              .input-row { display: flex; align-items: center; gap: 10px; margin-bottom: 9px; }
+              .input-idx { width: 46px; font-size: 13px; font-weight: 700; color: var(--text-sec); flex-shrink: 0; }
+
+              .qr-box {
+                background: #FFFFFF; border-radius: 20px; padding: 14px;
+                display: flex; align-items: center; justify-content: center;
+                width: 216px; height: 216px; margin: 12px auto 14px;
+              }
+              .qr-box img { width: 100%; height: 100%; object-fit: contain; }
+              .sim-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px 0; }
+              .badge-pill {
+                display: inline-flex; align-items: center; gap: 5px;
+                font-size: 11px; font-weight: 700; padding: 4px 9px; border-radius: 999px;
+                background: rgba(var(--accent-rgb), 0.14); color: var(--accent);
+              }
+            </style>
+          </head>
+          <body>
+            <div class="bg-fx">
+              <div class="bg-mesh"></div>
+              <div class="bg-dots"></div>
+              <div class="bg-noise"></div>
+            </div>
+
+            <header>
+              <div class="brand">
+                <div class="brand-mark" id="brand-icon"></div>
+                <div>
+                  <h1>ОК 17</h1>
+                  <p id="hdr-sub">Загрузка...</p>
+                </div>
+              </div>
+              <div class="hdr-actions">
+                <button id="btn-short-quick" class="chip-btn pressable" onclick="toggleShortMode()"></button>
+                <button id="btn-vac-quick" class="chip-btn pressable" onclick="toggleVacationMode()"></button>
+                <button id="btn-settings" class="icon-circle pressable" onclick="openSettings()" aria-label="Настройки"></button>
+              </div>
+            </header>
+
+            <main>
+              <!-- TODAY TAB -->
+              <section id="tab-today" class="tab-view">
+                <div class="glass-card" id="hero-card">
+                  <div class="hero-top">
+                    <span class="status-pill" id="h-pill"><span class="status-dot"></span><span id="h-badge">Статус</span></span>
+                    <span class="hero-range tabular" id="h-range">--:--</span>
+                  </div>
+                  <h2 class="hero-subject" id="h-title">—</h2>
+                  <p class="hero-sub" id="h-meta">—</p>
+
+                  <div id="h-timer-area" class="hero-timer-wrap">
+                    <div class="hero-timer tabular" id="h-timer"></div>
+                    <div class="hero-dur-tag" id="h-dur">40 мин</div>
+                  </div>
+
+                  <div id="h-wk" class="wk-grid hidden">
+                    <div class="wk-cell"><div class="wk-val tabular" id="wk-d" style="color:var(--accent)">0</div><div class="wk-lbl">Дней</div></div>
+                    <div class="wk-cell"><div class="wk-val tabular" id="wk-h">00</div><div class="wk-lbl">Часов</div></div>
+                    <div class="wk-cell"><div class="wk-val tabular" id="wk-m">00</div><div class="wk-lbl">Мин</div></div>
+                    <div class="wk-cell"><div class="wk-val tabular" id="wk-s">00</div><div class="wk-lbl">Сек</div></div>
+                  </div>
+
+                  <div class="prog-track"><div class="prog-fill" id="h-bar" style="width:0%"></div></div>
+
+                  <div class="hero-footer">
+                    <div style="min-width:0">
+                      <div class="hero-next-kicker" id="h-nk">Далее</div>
+                      <div class="hero-next-title" id="h-nt">—</div>
+                    </div>
+                    <span class="hero-next-time tabular" id="h-nb">--:--</span>
+                  </div>
+                </div>
+
+                <div id="today-list-block">
+                  <div class="sec-row">
+                    <div>
+                      <h3 class="sec-title" id="list-heading">Расписание на сегодня</h3>
+                      <div class="sec-sub" id="override-note"></div>
+                    </div>
+                    <button id="btn-override" class="text-btn pressable" onclick="openOverrideEditor()"></button>
+                  </div>
+                  <div id="today-list"></div>
+                </div>
+
+                <div class="term-bar" id="term-countdown">
+                  <span id="term-label">До каникул</span>
+                  <strong class="tabular" id="term-days">—</strong>
+                </div>
+              </section>
+
+              <!-- WEEK TAB -->
+              <section id="tab-week" class="tab-view hidden">
+                <div class="seg-bar" id="day-tabs"></div>
+                <div class="sec-row">
+                  <div>
+                    <h2 class="sec-title" id="w-dayname" style="font-size:19px;">Понедельник</h2>
+                    <div class="sec-sub" id="w-daysub"></div>
+                  </div>
+                  <div style="display:flex; gap:8px;">
+                    <button id="btn-share-week" class="text-btn pressable" onclick="openShareSheet()"></button>
+                    <button id="btn-edit-week" class="text-btn pressable" onclick="openWeekEditor()"></button>
+                  </div>
+                </div>
+                <div id="week-list"></div>
+              </section>
+
+              <!-- WIDGET STUDIO TAB -->
+              <section id="tab-widget" class="tab-view hidden">
+                <div class="seg-bar" id="w-size-tabs">
+                  <button class="seg-btn active" data-sz="2x1" onclick="selectWidgetSize('2x1')">2×1</button>
+                  <button class="seg-btn" data-sz="4x1" onclick="selectWidgetSize('4x1')">4×1</button>
+                  <button class="seg-btn" data-sz="2x2" onclick="selectWidgetSize('2x2')">2×2</button>
+                  <button class="seg-btn" data-sz="4x2" onclick="selectWidgetSize('4x2')">4×2</button>
+                </div>
+
+                <div class="wallpaper-stage">
+                  <div id="w-preview" class="w-preview s2x1"></div>
+                </div>
+
+                <div class="glass-card">
+                  <div class="sec-title" style="margin-bottom:4px;">Цвет фона виджета</div>
+                  <div class="swatch-row" id="w-bg-swatches"></div>
+
+                  <div class="sec-row" style="margin:8px 0 2px;">
+                    <span style="font-size:14px; font-weight:600;">Прозрачность фона</span>
+                    <span class="tabular" id="w-op-val" style="font-size:13px; color:var(--text-sec); font-weight:700;">90%</span>
+                  </div>
+                  <input type="range" id="w-op-slider" min="25" max="100" value="90" oninput="setWidgetOpacity(this.value)" />
+
+                  <div style="margin-top:16px;">
+                    <button class="btn-accent pressable" id="btn-pin-widget" onclick="pinCurrentWidget()"></button>
+                  </div>
+                  <p style="margin:10px 0 0; font-size:12px; color:var(--text-sec); line-height:1.45;">
+                    Если лаунчер не поддерживает быстрое добавление: зажми пустое место на рабочем столе, выбери «Виджеты» и найди «ОК 17».
+                  </p>
+                </div>
+              </section>
+
+              <!-- BELLS TAB -->
+              <section id="tab-bells" class="tab-view hidden">
+                <div class="bells-head">
+                  <div>
+                    <h2>Расписание звонков</h2>
+                    <p id="bells-mode-sub">1 смена • Уроки по 40 минут</p>
+                  </div>
+                  <span class="badge-pill" id="bells-badge">Обычный</span>
+                </div>
+                <div id="bells-list"></div>
+              </section>
+            </main>
+
+            <!-- FLOATING DOCK -->
+            <div class="dock-wrap">
+              <nav class="dock">
+                <button class="dock-item active pressable" data-tab="today" onclick="goTab('today')"><span class="dock-ico" data-ico="clock"></span><span>Сегодня</span></button>
+                <button class="dock-item pressable" data-tab="week" onclick="goTab('week')"><span class="dock-ico" data-ico="calendar"></span><span>Неделя</span></button>
+                <button class="dock-item pressable" data-tab="widget" onclick="goTab('widget')"><span class="dock-ico" data-ico="layout"></span><span>Виджеты</span></button>
+                <button class="dock-item pressable" data-tab="bells" onclick="goTab('bells')"><span class="dock-ico" data-ico="bell"></span><span>Звонки</span></button>
+              </nav>
+            </div>
+
+            <!-- SETTINGS SCREEN -->
+            <div id="settings-page" class="settings-page hidden">
+              <header>
+                <div class="brand">
+                  <button class="icon-circle pressable" id="btn-set-back" onclick="closeSettings()"></button>
+                  <div>
+                    <h1>Настройки</h1>
+                    <p>Оформление, уведомления и режимы</p>
+                  </div>
+                </div>
+              </header>
+              <div class="settings-inner">
+                <div class="set-group-title">Режимы расписания</div>
+                <div class="set-group">
+                  <div class="set-row">
+                    <div>
+                      <div class="set-label">Режим «Каникулы»</div>
+                      <div class="set-desc">Пауза уведомлений, экран отдыха и счётчик дней</div>
+                    </div>
+                    <label class="switch"><input type="checkbox" id="set-vac" onchange="setVacation(this.checked)" /><span class="slider"></span></label>
+                  </div>
+                  <div class="set-row">
+                    <div>
+                      <div class="set-label">Дата начала каникул</div>
+                      <div class="set-desc">Для счётчика дней до конца четверти</div>
+                    </div>
+                    <input type="date" id="set-vac-target" class="field" style="width:146px; padding:8px 10px; font-size:13px;" onchange="setVacTarget(this.value)" />
+                  </div>
+                  <div class="set-row">
+                    <div>
+                      <div class="set-label">Сокращённые уроки</div>
+                      <div class="set-desc">Автопересчёт звонков без ручного ввода</div>
+                    </div>
+                    <label class="switch"><input type="checkbox" id="set-short" onchange="setShort(this.checked)" /><span class="slider"></span></label>
+                  </div>
+                  <div class="set-row" id="short-dur-row">
+                    <div class="set-label">Длительность урока</div>
+                    <div class="seg-bar" style="margin:0; width:174px;">
+                      <button class="seg-btn" data-dur="25" onclick="setShortDur(25)">25м</button>
+                      <button class="seg-btn" data-dur="30" onclick="setShortDur(30)">30м</button>
+                      <button class="seg-btn" data-dur="35" onclick="setShortDur(35)">35м</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="set-group-title">Тема и стиль 2027</div>
+                <div class="set-group">
+                  <div class="set-row">
+                    <div class="set-label">Тема интерфейса</div>
+                    <div class="seg-bar" style="margin:0; width:168px;">
+                      <button class="seg-btn" data-th="dark" onclick="setTheme('dark')">Тёмная</button>
+                      <button class="seg-btn" data-th="light" onclick="setTheme('light')">Светлая</button>
+                    </div>
+                  </div>
+                  <div class="set-row" style="flex-direction:column; align-items:stretch;">
+                    <div class="set-label">Акцентный цвет</div>
+                    <div class="swatch-row" id="accent-swatches" style="margin:6px 0 0;"></div>
+                  </div>
+                  <div class="set-row" style="flex-direction:column; align-items:stretch;">
+                    <div class="set-label" style="margin-bottom:8px;">Текстура фона</div>
+                    <div class="seg-bar" style="margin:0;">
+                      <button class="seg-btn" data-tx="mesh" onclick="setTexture('mesh')">Градиент</button>
+                      <button class="seg-btn" data-tx="noise" onclick="setTexture('noise')">Шум</button>
+                      <button class="seg-btn" data-tx="dots" onclick="setTexture('dots')">Точки</button>
+                      <button class="seg-btn" data-tx="clean" onclick="setTexture('clean')">Чистый</button>
+                    </div>
+                  </div>
+                  <div class="set-row">
+                    <div>
+                      <div class="set-label">Матовое стекло</div>
+                      <div class="set-desc">Размытие и тонкая светлая рамка карточек</div>
+                    </div>
+                    <label class="switch"><input type="checkbox" id="set-glass" onchange="setGlass(this.checked)" /><span class="slider"></span></label>
+                  </div>
+                </div>
+
+                <div class="set-group-title">Уведомления</div>
+                <div class="set-group">
+                  <div class="set-row">
+                    <div>
+                      <div class="set-label">Все уведомления</div>
+                      <div class="set-desc">Общий переключатель</div>
+                    </div>
+                    <label class="switch"><input type="checkbox" id="set-n-master" onchange="setNotif('master', this.checked)" /><span class="slider"></span></label>
+                  </div>
+                  <div class="set-row">
+                    <div>
+                      <div class="set-label">Постоянное в шторке</div>
+                      <div class="set-desc">Текущий урок и полоса прогресса</div>
+                    </div>
+                    <label class="switch"><input type="checkbox" id="set-n-ongoing" onchange="setNotif('ongoing', this.checked)" /><span class="slider"></span></label>
+                  </div>
+                  <div class="set-row">
+                    <div>
+                      <div class="set-label">Предупреждения о звонке</div>
+                      <div class="set-desc">За 5 мин до конца урока и за 3 мин до конца перемены</div>
+                    </div>
+                    <label class="switch"><input type="checkbox" id="set-n-warn" onchange="setNotif('warnings', this.checked)" /><span class="slider"></span></label>
+                  </div>
+                  <div class="set-row">
+                    <div>
+                      <div class="set-label">Утренняя сводка</div>
+                      <div class="set-desc">Список всех уроков перед выходом</div>
+                    </div>
+                    <label class="switch"><input type="checkbox" id="set-n-morn" onchange="setNotif('morning', this.checked)" /><span class="slider"></span></label>
+                  </div>
+                  <div class="set-row">
+                    <div class="set-label">Время утренней сводки</div>
+                    <input type="time" id="set-n-time" class="field" style="width:116px; padding:8px 10px; font-size:14px;" onchange="setNotif('morningTime', this.value)" />
+                  </div>
+                </div>
+
+                <div class="set-group-title">Звуки и отклик</div>
+                <div class="set-group">
+                  <div class="set-row">
+                    <div>
+                      <div class="set-label">Без звука</div>
+                      <div class="set-desc">Отключить щелчки и звонок таймера</div>
+                    </div>
+                    <label class="switch"><input type="checkbox" id="set-mute" onchange="setSound('mute', this.checked)" /><span class="slider"></span></label>
+                  </div>
+                  <div class="set-row">
+                    <div>
+                      <div class="set-label">Виброотклик</div>
+                      <div class="set-desc">Лёгкая тактильная отдача при нажатиях</div>
+                    </div>
+                    <label class="switch"><input type="checkbox" id="set-haptic" onchange="setSound('haptic', this.checked)" /><span class="slider"></span></label>
+                  </div>
+                  <div class="set-row">
+                    <div class="set-label">Сигнал окончания</div>
+                    <div style="display:flex; gap:6px; align-items:center;">
+                      <div class="seg-bar" style="margin:0; width:154px;">
+                        <button class="seg-btn" data-snd="chime" onclick="setSound('bellType', 'chime')">Мягкий</button>
+                        <button class="seg-btn" data-snd="school" onclick="setSound('bellType', 'school')">Звонок</button>
+                      </div>
+                      <button class="icon-circle pressable" id="btn-test-sound" onclick="playBellSound(true)" style="width:34px;height:34px;"></button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="set-group-title">Симулятор времени (Тест)</div>
+                <div class="set-group">
+                  <div class="sim-grid">
+                    <button class="btn-soft pressable" onclick="setSim('lesson')">Урок (Пн 09:12)</button>
+                    <button class="btn-soft pressable" onclick="setSim('break')">Перемена (Вт 09:41)</button>
+                    <button class="btn-soft pressable" onclick="setSim('morning')">Утро (Ср 07:40)</button>
+                    <button class="btn-soft pressable" onclick="setSim('weekend')">Выходные (Сб 14:15)</button>
+                  </div>
+                  <div style="padding-bottom:10px;">
+                    <button class="btn-soft pressable" style="width:100%;" onclick="setSim(null)">Вернуть реальное время</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- SCHEDULE / OVERRIDE EDITOR SHEET -->
+            <div id="edit-sheet" class="sheet-backdrop hidden" onclick="if(event.target===this)closeSheet('edit-sheet')">
+              <div class="sheet">
+                <div class="sec-row" style="margin:0 0 14px;">
+                  <div>
+                    <h3 class="sec-title" id="ed-title" style="font-size:18px;">Редактировать</h3>
+                    <div class="sec-sub" id="ed-sub"></div>
+                  </div>
+                  <button class="icon-circle pressable" id="btn-ed-close" onclick="closeSheet('edit-sheet')"></button>
+                </div>
+                <div id="ed-inputs"></div>
+                <div style="display:flex; gap:10px; margin-top:16px;">
+                  <button class="btn-soft pressable" id="ed-reset-btn" style="color:var(--danger);" onclick="resetEditorAction()">Сбросить</button>
+                  <button class="btn-accent pressable" style="flex:1;" onclick="saveEditorAction()">Сохранить</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- SHARE & IMPORT SHEET -->
+            <div id="share-sheet" class="sheet-backdrop hidden" onclick="if(event.target===this)closeSheet('share-sheet')">
+              <div class="sheet">
+                <div class="sec-row" style="margin:0 0 8px;">
+                  <div>
+                    <h3 class="sec-title" style="font-size:18px;">Передача расписания</h3>
+                    <div class="sec-sub">Покажи QR-код или отправь короткий код другу</div>
+                  </div>
+                  <button class="icon-circle pressable" id="btn-sh-close" onclick="closeSheet('share-sheet')"></button>
+                </div>
+
+                <div class="qr-box" id="qr-container"></div>
+
+                <div style="display:flex; gap:8px; margin-bottom:14px;">
+                  <button class="btn-soft pressable" style="flex:1;" id="btn-copy-code" onclick="copyShareCode()"></button>
+                  <button class="btn-accent pressable" style="flex:1;" id="btn-native-share" onclick="nativeShareCode()"></button>
+                </div>
+
+                <div class="sec-title" style="font-size:14px; margin:14px 0 8px;">Импорт от друга</div>
+                <input id="import-code-input" class="field" placeholder="Вставь код OK17:... или JSON" style="margin-bottom:10px;" />
+                <div style="display:flex; gap:8px;">
+                  <button class="btn-soft pressable" style="flex:1;" onclick="document.getElementById('import-file').click()">Из файла JSON</button>
+                  <button class="btn-accent pressable" style="flex:1;" onclick="importFromText()">Применить код</button>
+                </div>
+                <input type="file" id="import-file" class="hidden" accept=".json,application/json,text/plain" onchange="importFromFile(this)" />
+              </div>
+            </div>
+
+            <!-- BOTTOM SNACKBAR -->
+            <div id="snackbar" class="snackbar hidden"><span class="snack-dot"></span><span id="snack-text"></span></div>
+
+            <script>
+              /* ---------------- Vector Icon Set (Lucide-style, Zero Emojis) ---------------- */
+              const ICONS = {
+                clock: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>',
+                calendar: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>',
+                layout: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/></svg>',
+                bell: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
+                settings: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+                sun: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>',
+                zap: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
+                edit: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+                share: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>',
+                copy: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+                plus: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
+                back: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>',
+                close: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
+                vol: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>',
+                swap: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>'
+              };
+
+              /* ---------------- Constants & State ---------------- */
+              const BREAKS = [15, 15, 10, 10, 10, 10, 15];
+              const DEFAULT_SCHED = {
+                1: ['РОВ', 'Химия', 'Алгебра', 'География', 'Информатика', 'Биология'],
+                2: ['Алгебра', 'Алгебра', 'Английский', 'Вероятность и статистика', 'Английский', 'Физика', 'Физика'],
+                3: ['История', 'ОБЗР', 'Литература', 'Литература', 'Обществознание', 'Обществознание'],
+                4: ['Геометрия', 'Геометрия', 'Русский', 'Литература', 'Информатика', 'Физкультура', 'Физкультура'],
+                5: ['Информатика', 'Информатика', 'Английский', 'История', 'Русский', 'Алгебра', 'Алгебра', 'Электив по информатике']
+              };
+              const DAYS = ['Воскресенье', 'Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота'];
+              const SHORT = { 1: 'Пн', 2: 'Вт', 3: 'Ср', 4: 'Чт', 5: 'Пт' };
+              const ACCENTS = [
+                { hex: '#6366F1', rgb: '99, 102, 241' },
+                { hex: '#0EA5E9', rgb: '14, 165, 233' },
+                { hex: '#10B981', rgb: '16, 185, 129' },
+                { hex: '#8B5CF6', rgb: '139, 92, 246' },
+                { hex: '#F43F5E', rgb: '244, 63, 94' },
+                { hex: '#F59E0B', rgb: '245, 158, 11' }
+              ];
+              const WIDGET_BGS = [
+                { bg: '#0F172A', lightText: true },
+                { bg: '#000000', lightText: true },
+                { bg: '#1E1B4B', lightText: true },
+                { bg: '#062C2B', lightText: true },
+                { bg: '#FFFFFF', lightText: false },
+                { bg: '#E2E8F0', lightText: false }
+              ];
+
+              function defaultState() {
+                return {
+                  schedule: JSON.parse(JSON.stringify(DEFAULT_SCHED)),
+                  override: null,
+                  vacationMode: false,
+                  vacationStart: '',
+                  vacationTarget: '2026-12-29',
+                  shortMode: false,
+                  shortDuration: 30,
+                  theme: 'dark',
+                  accent: '#6366F1',
+                  texture: 'mesh',
+                  glass: true,
+                  widget: { size: '2x1', bg: '#0F172A', lightText: true, opacity: 90 },
+                  notifications: { master: true, ongoing: true, warnings: true, morning: true, morningTime: '07:15' },
+                  sound: { mute: false, haptic: true, bellType: 'chime' }
+                };
+              }
+
+              let state = (() => {
+                const def = defaultState();
+                try {
+                  const nativeRaw = (window.AndroidBridge && window.AndroidBridge.getSavedState)
+                    ? window.AndroidBridge.getSavedState() : '';
+                  const raw = nativeRaw || localStorage.getItem('ok17_state_v2') || '';
+                  if (raw) {
+                    const p = JSON.parse(raw);
+                    return {
+                      ...def,
+                      ...p,
+                      widget: { ...def.widget, ...(p.widget || {}) },
+                      notifications: { ...def.notifications, ...(p.notifications || {}) },
+                      sound: { ...def.sound, ...(p.sound || {}) }
+                    };
+                  }
+                } catch (e) {}
+                return def;
+              })();
+
+              let simOffset = null;
+              let currentTab = 'today';
+              let selDay = (() => { const d = new Date().getDay(); return (d >= 1 && d <= 5) ? d : 1; })();
+              let editorMode = 'week'; // 'week' or 'override'
+              let lastListSig = '';
+              let lastTimerChars = [];
+              let lastModeKey = '';
+              let snackTmr = null;
+              let audioCtx = null;
+
+              /* ---------------- Helpers ---------------- */
+              const pad = n => String(Math.max(0, Math.floor(n))).padStart(2, '0');
+              const esc = s => String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+              const nowDate = () => simOffset === null ? new Date() : new Date(Date.now() + simOffset);
+              function toYmd(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+              function fmtMin(m) { return `${pad(Math.floor(m / 60))}:${pad(m % 60)}`; }
+              function fmtClockSec(sec) {
+                const s = Math.max(0, Math.ceil(sec));
+                const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+                return h > 0 ? `${pad(h)}:${pad(m)}:${pad(r)}` : `${pad(m)}:${pad(r)}`;
+              }
+              function fmtWidgetTimer(sec) {
+                const s = Math.max(0, Math.floor(sec));
+                if (s >= 86400) return `${Math.max(1, Math.floor(s / 86400))} дн`;
+                const mTot = Math.max(1, Math.ceil(s / 60));
+                const h = Math.floor(mTot / 60), m = mTot % 60;
+                if (h >= 24) return '1 дн';
+                if (h > 0) return `${h}ч ${m}м`;
+                return `${m} мин`;
+              }
+              function getBells() {
+                const dur = state.shortMode ? state.shortDuration : 40;
+                const list = [];
+                let cur = 8 * 60;
+                for (let i = 0; i < 8; i++) {
+                  const end = cur + dur;
+                  list.push({ num: i + 1, startMin: cur, endMin: end, start: fmtMin(cur), end: fmtMin(end) });
+                  if (i < BREAKS.length) cur = end + BREAKS[i];
+                }
+                return list;
+              }
+              function daysBetweenYmd(a, b) {
+                const d1 = new Date(a + 'T00:00:00'), d2 = new Date(b + 'T00:00:00');
+                return Math.round((d2 - d1) / 86400000);
+              }
+
+              /* ---------------- Sound & Haptics ---------------- */
+              function getAudio() {
+                if (!audioCtx) {
+                  const Ctx = window.AudioContext || window.webkitAudioContext;
+                  if (Ctx) audioCtx = new Ctx();
+                }
+                if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+                return audioCtx;
+              }
+              function playClick() {
+                if (state.sound.haptic) {
+                  try {
+                    if (window.AndroidBridge && window.AndroidBridge.haptic) window.AndroidBridge.haptic(1);
+                    else if (navigator.vibrate) navigator.vibrate(10);
+                  } catch (e) {}
+                }
+                if (state.sound.mute) return;
+                try {
+                  const ctx = getAudio(); if (!ctx) return;
+                  const osc = ctx.createOscillator(), g = ctx.createGain();
+                  osc.type = 'sine';
+                  osc.frequency.setValueAtTime(640, ctx.currentTime);
+                  osc.frequency.exponentialRampToValueAtTime(220, ctx.currentTime + 0.035);
+                  g.gain.setValueAtTime(0.055, ctx.currentTime);
+                  g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.04);
+                  osc.connect(g); g.connect(ctx.destination);
+                  osc.start(); osc.stop(ctx.currentTime + 0.045);
+                } catch (e) {}
+              }
+              function playBellSound(force) {
+                if (!force && state.sound.mute) return;
+                if (state.sound.haptic) {
+                  try {
+                    if (window.AndroidBridge && window.AndroidBridge.haptic) window.AndroidBridge.haptic(2);
+                  } catch (e) {}
+                }
+                try {
+                  const ctx = getAudio(); if (!ctx) return;
+                  const t = ctx.currentTime;
+                  if (state.sound.bellType === 'school') {
+                    const osc = ctx.createOscillator(), lfo = ctx.createOscillator(), lfoG = ctx.createGain(), g = ctx.createGain();
+                    osc.type = 'triangle'; osc.frequency.setValueAtTime(920, t);
+                    lfo.frequency.setValueAtTime(28, t); lfoG.gain.setValueAtTime(140, t);
+                    lfo.connect(lfoG); lfoG.connect(osc.frequency);
+                    g.gain.setValueAtTime(0.14, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
+                    osc.connect(g); g.connect(ctx.destination);
+                    osc.start(t); lfo.start(t); osc.stop(t + 0.92); lfo.stop(t + 0.92);
+                  } else {
+                    [523.25, 659.25, 783.99].forEach((freq, idx) => {
+                      const osc = ctx.createOscillator(), g = ctx.createGain();
+                      osc.type = 'sine'; osc.frequency.setValueAtTime(freq, t + idx * 0.11);
+                      g.gain.setValueAtTime(0.1, t + idx * 0.11);
+                      g.gain.exponentialRampToValueAtTime(0.001, t + idx * 0.11 + 0.55);
+                      osc.connect(g); g.connect(ctx.destination);
+                      osc.start(t + idx * 0.11); osc.stop(t + idx * 0.11 + 0.58);
+                    });
+                  }
+                } catch (e) {}
+              }
+
+              function showSnack(msg) {
+                const el = document.getElementById('snackbar');
+                document.getElementById('snack-text').textContent = msg;
+                el.classList.remove('hidden');
+                clearTimeout(snackTmr);
+                snackTmr = setTimeout(() => el.classList.add('hidden'), 2600);
+              }
+
+              /* ---------------- Persistence & Theme ---------------- */
+              function persistState() {
+                try {
+                  const json = JSON.stringify(state);
+                  localStorage.setItem('ok17_state_v2', json);
+                  if (window.AndroidBridge && window.AndroidBridge.saveState) {
+                    window.AndroidBridge.saveState(json);
+                  }
+                } catch (e) {}
+              }
+
+              function applyAppearance() {
+                const html = document.documentElement;
+                html.setAttribute('data-theme', state.theme);
+                html.setAttribute('data-texture', state.texture);
+                html.setAttribute('data-glass', state.glass ? 'on' : 'off');
+                const accObj = ACCENTS.find(a => a.hex === state.accent) || ACCENTS[0];
+                html.style.setProperty('--accent', accObj.hex);
+                html.style.setProperty('--accent-rgb', accObj.rgb);
+
+                try {
+                  if (window.AndroidBridge && window.AndroidBridge.setSystemTheme) {
+                    const bgHex = state.theme === 'light' ? '#F3F5FA' : '#090C14';
+                    window.AndroidBridge.setSystemTheme(state.theme === 'light', bgHex, bgHex);
+                  }
+                } catch (e) {}
+
+                const vacBtn = document.getElementById('btn-vac-quick');
+                vacBtn.classList.toggle('active', state.vacationMode);
+                vacBtn.innerHTML = `${ICONS.sun}<span>Каникулы</span>`;
+
+                const shBtn = document.getElementById('btn-short-quick');
+                shBtn.classList.toggle('active', state.shortMode);
+                shBtn.innerHTML = `${ICONS.zap}<span>${state.shortMode ? state.shortDuration + 'м' : '40м'}</span>`;
+
+                syncSettingsUI();
+              }
+
+              /* ---------------- Schedule Computation ---------------- */
+              function getDayLessons(now) {
+                const ymd = toYmd(now);
+                const dow = now.getDay();
+                if (state.override && state.override.date === ymd && Array.isArray(state.override.lessons)) {
+                  return { lessons: state.override.lessons, isOverride: true };
+                }
+                if (dow >= 1 && dow <= 5) return { lessons: state.schedule[dow] || [], isOverride: false };
+                return { lessons: [], isOverride: false };
+              }
+
+              function computeLive(now) {
+                const bells = getBells();
+                const ymd = toYmd(now);
+                const dow = now.getDay();
+                const sec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+                const durMin = state.shortMode ? state.shortDuration : 40;
+
+                if (state.vacationMode) {
+                  const start = state.vacationStart || ymd;
+                  const restDay = Math.max(1, daysBetweenYmd(start, ymd) + 1);
+                  return {
+                    type: 'VACATION', badge: 'Каникулы', range: `День ${restDay}`,
+                    title: 'Каникулы', meta: 'Уведомления и звонки поставлены на паузу',
+                    rem: 0, prog: 100, durTag: 'Отдых',
+                    nk: 'Режим отдыха', nt: `Вы отдыхаете уже ${restDay} дн.`, nb: `${restDay} дн`,
+                    listDow: -1, actIdx: -1, brkIdx: -1, isOverride: false,
+                    upcoming: [['Отдых', 'Уведомления на паузе'], ['Звонки', 'Отключены'], ['День', `Каникулы: ${restDay} дн`]],
+                    widgetTimer: `${restDay} дн`
+                  };
+                }
+
+                const { lessons, isOverride } = getDayLessons(now);
+
+                const buildWeekend = (friEv) => {
+                  const add = dow === 5 ? 3 : (dow === 6 ? 2 : 1);
+                  const mon = new Date(now);
+                  mon.setDate(mon.getDate() + add);
+                  mon.setHours(8, 0, 0, 0);
+                  const rem = Math.max(0, (mon - now) / 1000);
+                  const monL = state.schedule[1] || [];
+                  return {
+                    type: 'WEEKEND', badge: friEv ? 'Выходные начались' : 'Выходные', range: 'До Пн 08:00',
+                    title: 'Выходные', meta: 'Учебная неделя завершена',
+                    rem, prog: Math.max(0, Math.min(100, (1 - rem / (65.25 * 3600)) * 100)),
+                    durTag: 'Отдых',
+                    nk: 'Понедельник • 1-й урок', nt: monL[0] || 'Уроки', nb: '08:00',
+                    listDow: 1, actIdx: -1, brkIdx: -1, isOverride: false,
+                    upcoming: monL.slice(0, 3).map((s, i) => [bells[i].start, s]),
+                    widgetTimer: fmtWidgetTimer(rem)
+                  };
+                };
+
+                if (dow === 0 || dow === 6 || lessons.length === 0) return buildWeekend(false);
+
+                const cnt = Math.min(lessons.length, bells.length);
+                const firstS = bells[0].startMin * 60;
+                const lastE = bells[cnt - 1].endMin * 60;
+
+                if (sec < firstS) {
+                  const rem = firstS - sec;
+                  return {
+                    type: 'MORNING', badge: 'До начала уроков', range: `Старт ${bells[0].start}`,
+                    title: lessons[0], meta: `${DAYS[dow]} • ${cnt} уроков до ${bells[cnt - 1].end}`,
+                    rem, prog: Math.max(0, Math.min(100, ((sec - 23400) / (firstS - 23400)) * 100)),
+                    durTag: `${durMin} мин`,
+                    nk: '1-й урок', nt: lessons[0], nb: bells[0].start,
+                    listDow: dow, actIdx: -1, brkIdx: -1, isOverride,
+                    upcoming: lessons.slice(0, 3).map((s, i) => [bells[i].start, s]),
+                    widgetTimer: fmtWidgetTimer(rem)
+                  };
+                }
+
+                if (sec >= lastE) {
+                  if (dow === 5) return buildWeekend(true);
+                  const nextDow = dow + 1;
+                  const nxt = new Date(now);
+                  nxt.setDate(nxt.getDate() + 1);
+                  nxt.setHours(8, 0, 0, 0);
+                  const rem = Math.max(0, (nxt - now) / 1000);
+                  const nL = state.schedule[nextDow] || [];
+                  return {
+                    type: 'AFTER', badge: 'Уроки закончились', range: `Финиш ${bells[cnt - 1].end}`,
+                    title: 'Свободное время', meta: `Все ${cnt} уроков завершены`,
+                    rem, prog: 100, durTag: `Завтра ${nL.length} ур.`,
+                    nk: `Завтра • ${DAYS[nextDow]}`, nt: nL[0] || 'Уроки', nb: '08:00',
+                    listDow: nextDow, actIdx: -1, brkIdx: -1, isOverride: false,
+                    upcoming: nL.slice(0, 3).map((s, i) => [bells[i].start, s]),
+                    widgetTimer: fmtWidgetTimer(rem)
+                  };
+                }
+
+                for (let i = 0; i < cnt; i++) {
+                  const b = bells[i], s = b.startMin * 60, e = b.endMin * 60;
+                  if (sec >= s && sec < e) {
+                    const last = i === cnt - 1;
+                    const nb = last ? null : bells[i + 1];
+                    const brk = nb ? (nb.startMin - b.endMin) : 0;
+                    const rem = e - sec;
+                    return {
+                      type: 'LESSON', badge: `${i + 1}-й урок из ${cnt}`, range: `${b.start} – ${b.end}`,
+                      title: lessons[i], meta: last ? 'Последний урок сегодня' : `После него перемена ${brk} мин`,
+                      rem, prog: ((sec - s) / (e - s)) * 100, durTag: `${durMin} мин`,
+                      nk: last ? 'Финиш дня' : `Далее после перемены (${brk}м)`,
+                      nt: last ? (dow === 5 ? 'Выходные' : 'Конец учебного дня') : lessons[i + 1],
+                      nb: last ? b.end : nb.start,
+                      listDow: dow, actIdx: i, brkIdx: -1, isOverride,
+                      upcoming: lessons.slice(i + 1, i + 4).map((sub, k) => [bells[i + 1 + k].start, sub]),
+                      widgetTimer: fmtWidgetTimer(rem)
+                    };
+                  }
+                  if (i + 1 < cnt) {
+                    const nb = bells[i + 1], ns = nb.startMin * 60;
+                    if (sec >= e && sec < ns) {
+                      const brk = nb.startMin - b.endMin;
+                      const rem = ns - sec;
+                      return {
+                        type: 'BREAK', badge: `Перемена • ${brk} мин`, range: `${b.end} – ${nb.start}`,
+                        title: 'Перемена', meta: `После ${i + 1}-го урока`,
+                        rem, prog: ((sec - e) / (ns - e)) * 100, durTag: `${brk} мин`,
+                        nk: `Следующий • ${i + 2}-й урок`, nt: lessons[i + 1], nb: nb.start,
+                        listDow: dow, actIdx: -1, brkIdx: i, isOverride,
+                        upcoming: lessons.slice(i + 1, i + 4).map((sub, k) => [bells[i + 1 + k].start, sub]),
+                        widgetTimer: fmtWidgetTimer(rem)
+                      };
+                    }
+                  }
+                }
+                return buildWeekend(false);
+              }
+
+              /* ---------------- Animated Flip Timer ---------------- */
+              function renderFlipTimer(text) {
+                const container = document.getElementById('h-timer');
+                const chars = text.split('');
+                if (chars.length !== lastTimerChars.length) {
+                  container.innerHTML = chars.map(ch =>
+                    `<span class="digit-slot ${ch === ':' ? 'sep' : 'num'}"><span class="digit-char">${esc(ch)}</span></span>`
+                  ).join('');
+                } else {
+                  const slots = container.children;
+                  for (let i = 0; i < chars.length; i++) {
+                    if (chars[i] !== lastTimerChars[i]) {
+                      const span = slots[i].firstElementChild;
+                      span.textContent = chars[i];
+                      span.classList.remove('digit-roll');
+                      void span.offsetWidth;
+                      span.classList.add('digit-roll');
+                    }
+                  }
+                }
+                lastTimerChars = chars;
+              }
+
+              /* ---------------- Main Loop ---------------- */
+              function tick() {
+                const now = nowDate();
+                const st = computeLive(now);
+
+                // Trigger bell sound on lesson/break transition
+                const modeKey = `${st.type}-${st.actIdx}-${st.brkIdx}`;
+                if (lastModeKey && lastModeKey !== modeKey && (st.type === 'BREAK' || st.type === 'LESSON' || st.type === 'AFTER')) {
+                  playBellSound(false);
+                }
+                lastModeKey = modeKey;
+
+                document.getElementById('hdr-sub').textContent =
+                  `${DAYS[now.getDay()]} • ${pad(now.getHours())}:${pad(now.getMinutes())}${simOffset !== null ? ' (Тест)' : ''}`;
+
+                document.getElementById('h-badge').textContent = st.badge;
+                document.getElementById('h-range').textContent = st.range;
+                document.getElementById('h-title').textContent = st.title;
+                document.getElementById('h-meta').textContent = st.meta;
+                document.getElementById('h-dur').textContent = st.durTag;
+                document.getElementById('h-bar').style.width = `${Math.round(st.prog)}%`;
+                document.getElementById('h-nk').textContent = st.nk;
+                document.getElementById('h-nt').textContent = st.nt;
+                document.getElementById('h-nb').textContent = st.nb;
+
+                const tArea = document.getElementById('h-timer-area');
+                const wkEl = document.getElementById('h-wk');
+                if (st.type === 'WEEKEND') {
+                  tArea.classList.add('hidden');
+                  wkEl.classList.remove('hidden');
+                  const s = Math.max(0, Math.floor(st.rem));
+                  document.getElementById('wk-d').textContent = Math.floor(s / 86400);
+                  document.getElementById('wk-h').textContent = pad((s % 86400) / 3600);
+                  document.getElementById('wk-m').textContent = pad((s % 3600) / 60);
+                  document.getElementById('wk-s').textContent = pad(s % 60);
+                } else if (st.type === 'VACATION') {
+                  tArea.classList.remove('hidden');
+                  wkEl.classList.add('hidden');
+                  renderFlipTimer(st.widgetTimer);
+                } else {
+                  tArea.classList.remove('hidden');
+                  wkEl.classList.add('hidden');
+                  renderFlipTimer(fmtClockSec(st.rem));
+                }
+
+                // Term Countdown
+                const termEl = document.getElementById('term-countdown');
+                if (state.vacationMode) {
+                  termEl.classList.add('hidden');
+                } else {
+                  termEl.classList.remove('hidden');
+                  const diff = daysBetweenYmd(toYmd(now), state.vacationTarget || '2026-12-29');
+                  document.getElementById('term-label').textContent = `До каникул (${state.vacationTarget || '2026-12-29'})`;
+                  document.getElementById('term-days').textContent = diff > 0 ? `${diff} дн.` : 'Уже начались';
+                }
+
+                // Today List
+                document.getElementById('today-list-block').classList.toggle('hidden', st.type === 'VACATION');
+                const listSig = `${st.listDow}|${st.actIdx}|${st.brkIdx}|${st.type}|${st.isOverride}|${state.shortMode}|${state.shortDuration}|${JSON.stringify(state.schedule[st.listDow])}|${JSON.stringify(state.override)}`;
+                if (listSig !== lastListSig) {
+                  lastListSig = listSig;
+                  renderTodayList(st, now);
+                  if (currentTab === 'bells') renderBells(st);
+                  if (currentTab === 'widget') renderWidgetPreview(st);
+                }
+              }
+
+              function renderTodayList(st, now) {
+                if (st.type === 'VACATION') return;
+                const bells = getBells();
+                const isTodayDisplayed = st.type === 'MORNING' || st.type === 'LESSON' || st.type === 'BREAK';
+                document.getElementById('list-heading').textContent =
+                  st.type === 'WEEKEND' ? 'Впереди: Понедельник' :
+                  st.type === 'AFTER' ? `Завтра: ${DAYS[st.listDow]}` : `Сегодня: ${DAYS[st.listDow]}`;
+                document.getElementById('override-note').textContent =
+                  st.isOverride ? 'Действуют замены только на сегодня' : '';
+                document.getElementById('btn-override').classList.toggle('hidden', !isTodayDisplayed);
+
+                const list = (isTodayDisplayed && st.isOverride)
+                  ? state.override.lessons
+                  : (state.schedule[st.listDow] || []);
+
+                let html = '';
+                list.slice(0, bells.length).forEach((subj, idx) => {
+                  const b = bells[idx];
+                  const isAct = st.type === 'LESSON' && st.actIdx === idx;
+                  const isPast = (st.type === 'LESSON' && idx < st.actIdx) || (st.type === 'BREAK' && idx <= st.brkIdx);
+                  html += `
+                    <div class="lesson-card pressable ${isAct ? 'active' : ''} ${isPast ? 'past' : ''}">
+                      <div class="lesson-left">
+                        <div class="lesson-num">${b.num}</div>
+                        <div style="min-width:0">
+                          <div class="lesson-name">${esc(subj)}</div>
+                          <div class="lesson-time tabular">${b.start} – ${b.end}</div>
+                        </div>
+                      </div>
+                      <span class="lesson-tag">${isAct ? 'Идёт' : isPast ? 'Прошёл' : (state.shortMode ? state.shortDuration + 'м' : '40м')}</span>
+                    </div>`;
+                  if (idx < list.length - 1 && idx < bells.length - 1) {
+                    const nb = bells[idx + 1];
+                    const brk = nb.startMin - b.endMin;
+                    const actBrk = st.type === 'BREAK' && st.brkIdx === idx;
+                    html += `<div class="break-sep ${actBrk ? 'active' : ''}">${actBrk ? 'Идёт перемена' : 'Перемена'} • ${brk} мин (${b.end}–${nb.start})</div>`;
+                  }
+                });
+                document.getElementById('today-list').innerHTML = html;
+              }
+
+              function renderWeek() {
+                const bells = getBells();
+                document.getElementById('day-tabs').innerHTML = [1, 2, 3, 4, 5].map(d =>
+                  `<button class="seg-btn pressable ${d === selDay ? 'active' : ''}" onclick="playClick();selDay=${d};renderWeek()">${SHORT[d]}</button>`
+                ).join('');
+                const list = state.schedule[selDay] || [];
+                document.getElementById('w-dayname').textContent = DAYS[selDay];
+                document.getElementById('w-daysub').textContent = list.length
+                  ? `${list.length} уроков • ${bells[0].start} – ${bells[Math.min(list.length, 8) - 1].end}` : 'Нет уроков';
+                document.getElementById('week-list').innerHTML = list.slice(0, 8).map((s, i) => `
+                  <div class="lesson-card">
+                    <div class="lesson-left">
+                      <div class="lesson-num">${bells[i].num}</div>
+                      <div>
+                        <div class="lesson-name">${esc(s)}</div>
+                        <div class="lesson-time tabular">${bells[i].start} – ${bells[i].end}</div>
+                      </div>
+                    </div>
+                    <span class="lesson-tag">${state.shortMode ? state.shortDuration + 'м' : '40м'}</span>
+                  </div>`).join('');
+              }
+
+              function renderBells(stArg) {
+                const st = stArg || computeLive(nowDate());
+                const bells = getBells();
+                const dur = state.shortMode ? state.shortDuration : 40;
+                document.getElementById('bells-mode-sub').textContent = `1 смена • Уроки по ${dur} минут`;
+                document.getElementById('bells-badge').textContent = state.shortMode ? `Сокращённый (${dur}м)` : 'Обычный';
+
+                let html = '';
+                bells.forEach((b, i) => {
+                  const isAct = st.type === 'LESSON' && st.actIdx === i;
+                  const isPast = (st.type === 'LESSON' && i < st.actIdx) || (st.type === 'BREAK' && i <= st.brkIdx);
+                  html += `
+                    <div class="lesson-card ${isAct ? 'active' : ''} ${isPast ? 'past' : ''}">
+                      <div class="lesson-left">
+                        <div class="lesson-num">${b.num}</div>
+                        <div>
+                          <div class="lesson-name">${b.num} урок</div>
+                          <div class="lesson-time">${dur} минут</div>
+                        </div>
+                      </div>
+                      <span class="lesson-tag tabular" style="font-size:14px;">${b.start} – ${b.end}</span>
+                    </div>`;
+                  if (i < bells.length - 1) {
+                    const brk = bells[i + 1].startMin - b.endMin;
+                    const actBrk = st.type === 'BREAK' && st.brkIdx === i;
+                    html += `<div class="break-sep ${actBrk ? 'active' : ''}">${actBrk ? 'Идёт перемена' : 'Перемена'} • ${brk} мин</div>`;
+                  }
+                });
+                document.getElementById('bells-list').innerHTML = html;
+              }
+
+              /* ---------------- Widget Studio ---------------- */
+              function hexToRgba(hex, op) {
+                const h = hex.replace('#', '');
+                const r = parseInt(h.substring(0, 2), 16), g = parseInt(h.substring(2, 4), 16), b = parseInt(h.substring(4, 6), 16);
+                return `rgba(${r}, ${g}, ${b}, ${op / 100})`;
+              }
+
+              function renderWidgetPreview(stArg) {
+                const st = stArg || computeLive(nowDate());
+                const w = state.widget;
+                const box = document.getElementById('w-preview');
+                box.className = `w-preview s${w.size}`;
+                box.style.background = hexToRgba(w.bg, w.opacity);
+                const pri = w.lightText ? '#F8FAFC' : '#0F172A';
+                const mut = w.lightText ? '#94A3B8' : '#475569';
+                const trk = w.lightText ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)';
+
+                if (w.size === '2x1') {
+                  box.innerHTML = `
+                    <div style="font-size:12px; font-weight:700; color:${mut}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(st.title)}</div>
+                    <div class="tabular" style="font-size:24px; font-weight:800; color:${pri}; margin-top:2px;">${esc(st.widgetTimer)}</div>`;
+                } else if (w.size === '4x1') {
+                  box.innerHTML = `
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                      <span style="font-size:16px; font-weight:800; color:${pri}; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(st.title)}</span>
+                      <span class="tabular" style="font-size:16px; font-weight:800; color:${state.accent}; flex-shrink:0;">${esc(st.widgetTimer)}</span>
+                    </div>
+                    <div style="height:6px; border-radius:99px; background:${trk}; margin:7px 0 6px; overflow:hidden;">
+                      <div style="height:100%; width:${Math.round(st.prog)}%; background:${state.accent}; border-radius:99px;"></div>
+                    </div>
+                    <div style="font-size:11px; color:${mut}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(st.nt)} • ${esc(st.nb)}</div>`;
+                } else if (w.size === '2x2') {
+                  const r = 58, circ = 2 * Math.PI * r, off = circ * (1 - st.prog / 100);
+                  box.innerHTML = `
+                    <svg width="136" height="136" viewBox="0 0 136 136" style="transform:rotate(-90deg);">
+                      <circle cx="68" cy="68" r="${r}" fill="none" stroke="${trk}" stroke-width="10" />
+                      <circle cx="68" cy="68" r="${r}" fill="none" stroke="${state.accent}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${circ}" stroke-dashoffset="${off}" />
+                    </svg>
+                    <div style="position:absolute; text-align:center; width:100px;">
+                      <div class="tabular" style="font-size:20px; font-weight:800; color:${pri};">${esc(st.widgetTimer)}</div>
+                      <div style="font-size:11px; font-weight:700; color:${mut}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px;">${esc(st.title)}</div>
+                    </div>`;
+                } else {
+                  const rows = (st.upcoming && st.upcoming.length ? st.upcoming : [['—', 'Уроков больше нет']]).slice(0, 3);
+                  box.innerHTML = `
+                    <div>
+                      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                        <span style="font-size:18px; font-weight:800; color:${pri}; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(st.title)}</span>
+                        <span class="tabular" style="font-size:20px; font-weight:800; color:${state.accent}; flex-shrink:0;">${esc(st.widgetTimer)}</span>
+                      </div>
+                      <div style="height:5px; border-radius:99px; background:${trk}; margin:8px 0 10px; overflow:hidden;">
+                        <div style="height:100%; width:${Math.round(st.prog)}%; background:${state.accent}; border-radius:99px;"></div>
+                      </div>
+                    </div>
+                    <div style="display:flex; flex-direction:column; gap:5px;">
+                      ${rows.map((r, i) => `<div style="font-size:12px; color:${i === 0 ? pri : mut}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"><span class="tabular" style="opacity:0.75; margin-right:8px;">${esc(r[0])}</span>${esc(r[1])}</div>`).join('')}
+                    </div>`;
+                }
+
+                document.querySelectorAll('#w-size-tabs .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.sz === w.size));
+                document.getElementById('w-op-slider').value = w.opacity;
+                document.getElementById('w-op-val').textContent = `${w.opacity}%`;
+                document.getElementById('btn-pin-widget').innerHTML = `${ICONS.plus}<span>Добавить виджет ${w.size.replace('x', '×')} на экран</span>`;
+
+                document.getElementById('w-bg-swatches').innerHTML = WIDGET_BGS.map(c =>
+                  `<button class="swatch pressable ${c.bg === w.bg ? 'active' : ''}" style="background:${c.bg}" onclick="setWidgetBg('${c.bg}', ${c.lightText})"></button>`
+                ).join('');
+              }
+
+              function selectWidgetSize(sz) { playClick(); state.widget.size = sz; persistState(); renderWidgetPreview(); }
+              function setWidgetBg(bg, lightText) { playClick(); state.widget.bg = bg; state.widget.lightText = lightText; persistState(); renderWidgetPreview(); }
+              function setWidgetOpacity(val) { state.widget.opacity = Number(val); persistState(); renderWidgetPreview(); }
+              function pinCurrentWidget() {
+                playClick();
+                persistState();
+                try {
+                  if (window.AndroidBridge && window.AndroidBridge.requestPinWidget) {
+                    const ok = window.AndroidBridge.requestPinWidget(state.widget.size);
+                    if (!ok) showSnack('Добавь виджет через меню «Виджеты» на рабочем столе');
+                  } else {
+                    showSnack('Доступно после установки APK на Android');
+                  }
+                } catch (e) {
+                  showSnack('Зажми рабочий стол и выбери «Виджеты»');
+                }
+              }
+
+              /* ---------------- Navigation & Settings ---------------- */
+              function goTab(t) {
+                playClick();
+                currentTab = t;
+                ['today', 'week', 'widget', 'bells'].forEach(k => {
+                  document.getElementById('tab-' + k).classList.toggle('hidden', k !== t);
+                });
+                document.querySelectorAll('.dock-item').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
+                if (t === 'week') renderWeek();
+                if (t === 'bells') renderBells();
+                if (t === 'widget') renderWidgetPreview();
+              }
+
+              function openSettings() { playClick(); syncSettingsUI(); document.getElementById('settings-page').classList.remove('hidden'); }
+              function closeSettings() { playClick(); document.getElementById('settings-page').classList.add('hidden'); }
+              function closeSheet(id) { playClick(); document.getElementById(id).classList.add('hidden'); }
+
+              function syncSettingsUI() {
+                document.getElementById('set-vac').checked = state.vacationMode;
+                document.getElementById('set-vac-target').value = state.vacationTarget || '2026-12-29';
+                document.getElementById('set-short').checked = state.shortMode;
+                document.getElementById('short-dur-row').classList.toggle('hidden', !state.shortMode);
+                document.querySelectorAll('[data-dur]').forEach(b => b.classList.toggle('active', Number(b.dataset.dur) === state.shortDuration));
+                document.querySelectorAll('[data-th]').forEach(b => b.classList.toggle('active', b.dataset.th === state.theme));
+                document.querySelectorAll('[data-tx]').forEach(b => b.classList.toggle('active', b.dataset.tx === state.texture));
+                document.getElementById('set-glass').checked = state.glass;
+
+                document.getElementById('accent-swatches').innerHTML = ACCENTS.map(a =>
+                  `<button class="swatch pressable ${a.hex === state.accent ? 'active' : ''}" style="background:${a.hex}" onclick="setAccent('${a.hex}')"></button>`
+                ).join('');
+
+                document.getElementById('set-n-master').checked = state.notifications.master;
+                document.getElementById('set-n-ongoing').checked = state.notifications.ongoing;
+                document.getElementById('set-n-warn').checked = state.notifications.warnings;
+                document.getElementById('set-n-morn').checked = state.notifications.morning;
+                document.getElementById('set-n-time').value = state.notifications.morningTime || '07:15';
+
+                document.getElementById('set-mute').checked = state.sound.mute;
+                document.getElementById('set-haptic').checked = state.sound.haptic;
+                document.querySelectorAll('[data-snd]').forEach(b => b.classList.toggle('active', b.dataset.snd === state.sound.bellType));
+              }
+
+              function toggleVacationMode() { setVacation(!state.vacationMode); }
+              function setVacation(on) {
+                playClick();
+                state.vacationMode = !!on;
+                if (on) state.vacationStart = toYmd(nowDate());
+                persistState(); applyAppearance(); lastListSig = ''; tick();
+                showSnack(on ? 'Режим «Каникулы» включён' : 'Режим «Каникулы» выключен');
+              }
+              function setVacTarget(v) { state.vacationTarget = v; persistState(); tick(); }
+
+              function toggleShortMode() { setShort(!state.shortMode); }
+              function setShort(on) {
+                playClick();
+                state.shortMode = !!on;
+                persistState(); applyAppearance(); lastListSig = ''; tick(); renderWeek(); renderBells();
+                showSnack(on ? `Сокращённые уроки: ${state.shortDuration} мин` : 'Обычные уроки: 40 мин');
+              }
+              function setShortDur(d) {
+                playClick();
+                state.shortDuration = d;
+                persistState(); applyAppearance(); lastListSig = ''; tick(); renderWeek(); renderBells();
+              }
+
+              function setTheme(th) { playClick(); state.theme = th; persistState(); applyAppearance(); }
+              function setAccent(hex) { playClick(); state.accent = hex; persistState(); applyAppearance(); renderWidgetPreview(); }
+              function setTexture(tx) { playClick(); state.texture = tx; persistState(); applyAppearance(); }
+              function setGlass(on) { playClick(); state.glass = !!on; persistState(); applyAppearance(); }
+
+              function setNotif(key, val) {
+                playClick();
+                state.notifications[key] = val;
+                if (val === true && window.AndroidBridge && window.AndroidBridge.hasNotificationPermission && !window.AndroidBridge.hasNotificationPermission()) {
+                  window.AndroidBridge.requestNotificationPermission();
+                }
+                persistState(); syncSettingsUI();
+              }
+
+              function setSound(key, val) {
+                state.sound[key] = val;
+                if (key !== 'mute') playClick();
+                persistState(); syncSettingsUI();
+              }
+
+              function setSim(mode) {
+                playClick();
+                if (!mode) { simOffset = null; lastListSig = ''; tick(); showSnack('Включено реальное время'); return; }
+                const map = { lesson: { d: 1, h: 9, m: 12 }, break: { d: 2, h: 9, m: 41 }, morning: { d: 3, h: 7, m: 40 }, weekend: { d: 6, h: 14, m: 15 } };
+                const c = map[mode], real = new Date(), t = new Date(real);
+                t.setDate(t.getDate() + (c.d - t.getDay()));
+                t.setHours(c.h, c.m, 15, 0);
+                simOffset = t.getTime() - real.getTime();
+                lastListSig = ''; tick(); showSnack('Тестовое время активно');
+              }
+
+              /* ---------------- Editors (Week & 1-Day Override) ---------------- */
+              function openWeekEditor() {
+                playClick();
+                editorMode = 'week';
+                const bells = getBells();
+                const list = state.schedule[selDay] || [];
+                document.getElementById('ed-title').textContent = `Расписание: ${DAYS[selDay]}`;
+                document.getElementById('ed-sub').textContent = 'Постоянное расписание для этого дня';
+                document.getElementById('ed-reset-btn').textContent = 'Сбросить всё';
+                document.getElementById('ed-inputs').innerHTML = bells.map((b, i) => `
+                  <div class="input-row">
+                    <span class="input-idx">${b.num} ур.</span>
+                    <input class="field" id="ed-${i}" value="${esc(list[i] || '')}" placeholder="Нет урока" />
+                  </div>`).join('');
+                document.getElementById('edit-sheet').classList.remove('hidden');
+              }
+
+              function openOverrideEditor() {
+                playClick();
+                editorMode = 'override';
+                const now = nowDate();
+                const bells = getBells();
+                const { lessons } = getDayLessons(now);
+                document.getElementById('ed-title').textContent = 'Замены на сегодня';
+                document.getElementById('ed-sub').textContent = 'Завтра расписание вернётся к обычному автоматически';
+                document.getElementById('ed-reset-btn').textContent = 'Убрать замены';
+                document.getElementById('ed-inputs').innerHTML = bells.map((b, i) => `
+                  <div class="input-row">
+                    <span class="input-idx">${b.num} ур.</span>
+                    <input class="field" id="ed-${i}" value="${esc(lessons[i] || '')}" placeholder="Нет урока" />
+                  </div>`).join('');
+                document.getElementById('edit-sheet').classList.remove('hidden');
+              }
+
+              function saveEditorAction() {
+                playClick();
+                const arr = [];
+                for (let i = 0; i < 8; i++) {
+                  const v = document.getElementById('ed-' + i).value.trim();
+                  if (v) arr.push(v);
+                }
+                if (editorMode === 'override') {
+                  state.override = { date: toYmd(nowDate()), lessons: arr };
+                  showSnack('Замены на сегодня сохранены');
+                } else {
+                  state.schedule[selDay] = arr;
+                  showSnack('Расписание сохранено');
+                }
+                persistState(); lastListSig = ''; closeSheet('edit-sheet'); renderWeek(); tick();
+              }
+
+              function resetEditorAction() {
+                playClick();
+                if (editorMode === 'override') {
+                  state.override = null;
+                  showSnack('Замены на сегодня отменены');
+                } else {
+                  state.schedule = JSON.parse(JSON.stringify(DEFAULT_SCHED));
+                  showSnack('Восстановлено базовое расписание');
+                }
+                persistState(); lastListSig = ''; closeSheet('edit-sheet'); renderWeek(); tick();
+              }
+
+              /* ---------------- Share & Import (QR + Code + File) ---------------- */
+              function buildShareCode() {
+                const compact = [1, 2, 3, 4, 5].map(d => state.schedule[d] || []);
+                const bytes = new TextEncoder().encode(JSON.stringify(compact));
+                let bin = '';
+                bytes.forEach(b => { bin += String.fromCharCode(b); });
+                return 'OK17:' + btoa(bin);
+              }
+
+              function openShareSheet() {
+                playClick();
+                const code = buildShareCode();
+                const qrBox = document.getElementById('qr-container');
+                let qrData = '';
+                try {
+                  if (window.AndroidBridge && window.AndroidBridge.generateQrBase64) {
+                    qrData = window.AndroidBridge.generateQrBase64(code);
+                  }
+                } catch (e) {}
+                qrBox.innerHTML = qrData
+                  ? `<img src="${qrData}" alt="QR" />`
+                  : `<div style="color:#0F172A; font-size:12px; text-align:center; font-weight:700;">QR доступен в APK.<br/>Используй кнопку «Копировать».</div>`;
+                document.getElementById('import-code-input').value = '';
+                document.getElementById('share-sheet').classList.remove('hidden');
+              }
+
+              function copyShareCode() {
+                playClick();
+                const code = buildShareCode();
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                  navigator.clipboard.writeText(code).then(() => showSnack('Код скопирован')).catch(() => showSnack('Скопируй через «Отправить»'));
+                } else {
+                  nativeShareCode();
+                }
+              }
+
+              function nativeShareCode() {
+                playClick();
+                const code = buildShareCode();
+                if (window.AndroidBridge && window.AndroidBridge.shareText) {
+                  window.AndroidBridge.shareText(code);
+                } else {
+                  copyShareCode();
+                }
+              }
+
+              function applyImportedPayload(raw) {
+                const str = String(raw || '').trim();
+                let parsed;
+                if (str.startsWith('OK17:')) {
+                  const bin = atob(str.slice(5).trim());
+                  const bytes = new Uint8Array(bin.length);
+                  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                  parsed = JSON.parse(new TextDecoder().decode(bytes));
+                } else {
+                  parsed = JSON.parse(str);
+                }
+                const next = {};
+                if (Array.isArray(parsed) && parsed.length === 5) {
+                  for (let i = 0; i < 5; i++) next[i + 1] = Array.isArray(parsed[i]) ? parsed[i].map(String) : [];
+                } else if (parsed && typeof parsed === 'object') {
+                  const src = parsed.schedule || parsed;
+                  for (let d = 1; d <= 5; d++) {
+                    if (Array.isArray(src[d])) next[d] = src[d].map(String);
+                    else throw new Error('bad');
+                  }
+                } else {
+                  throw new Error('bad');
+                }
+                state.schedule = next;
+                persistState(); lastListSig = ''; renderWeek(); tick();
+                closeSheet('share-sheet');
+                showSnack('Расписание успешно импортировано');
+              }
+
+              function importFromText() {
+                playClick();
+                try {
+                  applyImportedPayload(document.getElementById('import-code-input').value);
+                } catch (e) {
+                  showSnack('Неверный формат кода расписания');
+                }
+              }
+
+              function importFromFile(input) {
+                const file = input.files && input.files[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = () => {
+                  try { applyImportedPayload(reader.result); }
+                  catch (e) { showSnack('Не удалось прочитать файл расписания'); }
+                };
+                reader.readAsText(file);
+                input.value = '';
+              }
+
+              /* ---------------- Hardware Back Handling ---------------- */
+              window.handleAndroidBack = function() {
+                if (!document.getElementById('share-sheet').classList.contains('hidden')) { closeSheet('share-sheet'); return true; }
+                if (!document.getElementById('edit-sheet').classList.contains('hidden')) { closeSheet('edit-sheet'); return true; }
+                if (!document.getElementById('settings-page').classList.contains('hidden')) { closeSettings(); return true; }
+                if (currentTab !== 'today') { goTab('today'); return true; }
+                return false;
+              };
+
+              /* ---------------- Static Icon Mount & Boot ---------------- */
+              function mountIcons() {
+                document.getElementById('brand-icon').innerHTML = ICONS.clock;
+                document.getElementById('btn-settings').innerHTML = ICONS.settings;
+                document.getElementById('btn-set-back').innerHTML = ICONS.back;
+                document.getElementById('btn-ed-close').innerHTML = ICONS.close;
+                document.getElementById('btn-sh-close').innerHTML = ICONS.close;
+                document.getElementById('btn-test-sound').innerHTML = ICONS.vol;
+                document.getElementById('btn-override').innerHTML = `${ICONS.swap}<span>Замены</span>`;
+                document.getElementById('btn-share-week').innerHTML = `${ICONS.share}<span>Поделиться</span>`;
+                document.getElementById('btn-edit-week').innerHTML = `${ICONS.edit}<span>Изменить</span>`;
+                document.getElementById('btn-copy-code').innerHTML = `${ICONS.copy}<span>Копировать</span>`;
+                document.getElementById('btn-native-share').innerHTML = `${ICONS.share}<span>Отправить</span>`;
+                document.querySelectorAll('.dock-ico').forEach(el => { el.innerHTML = ICONS[el.dataset.ico] || ''; });
+              }
+
+              mountIcons();
+              applyAppearance();
+              persistState();
+              renderWeek();
+              renderBells();
+              renderWidgetPreview();
+              tick();
+              setInterval(tick, 1000);
+            </script>
+          </body>
+          </html>
+          EOF_INDEX_HTML
+
+      - name: Compile Android APK
+        run: gradle assembleDebug --no-daemon
+
+      - name: Prepare APK Download
+        run: |
+          mkdir -p output
+          cp app/build/outputs/apk/debug/app-debug.apk output/Raspisanie-OK17.apk
+
+      - name: Upload Raspisanie-OK17.apk
+        uses: actions/upload-artifact@v4
+        with:
+          name: Raspisanie-OK17-APK
+          path: output/Raspisanie-OK17.apk
